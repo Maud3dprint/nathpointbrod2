@@ -4,6 +4,8 @@ import "firebase/compat/auth";
 import "firebase/compat/firestore";
 import AtelierAssistant from "./components/AtelierAssistant";
 import PublicationCreatorStudio from "./components/PublicationCreatorStudio";
+import { PWAInstallButton, OfflineIndicator } from "./components/PWAInstallButton";
+import { Camera, Heart, Lock, Scissors, Sparkles, Store } from "lucide-react";
 import { loadAppearancePrefs, saveAppearancePrefs } from "./utils/appearancePrefs";
 
 /* ================================================================== */
@@ -1050,7 +1052,7 @@ function NathPointBrod() {
 
   return (
     <div
-      className="app"
+      className={"app" + (enAtelier && utilisateur ? " app-atelier" : "")}
       data-npb-size={apparence.fontSize !== "normal" ? apparence.fontSize : undefined}
       data-npb-font={apparence.fontFamily !== "poppins" ? apparence.fontFamily : undefined}
       data-npb-weight={apparence.fontWeight !== "normal" ? apparence.fontWeight : undefined}
@@ -1058,6 +1060,7 @@ function NathPointBrod() {
       data-npb-buttons={apparence.buttonSize !== "normal" ? apparence.buttonSize : undefined}
       data-npb-spacing={apparence.spacing !== "normal" ? apparence.spacing : undefined}
     >
+      <OfflineIndicator />
 {/* ================= CONNEXION ATELIER ================= */}
       {enAtelier && !utilisateur && (
         <main className="contenu pin-ecran">
@@ -1082,7 +1085,21 @@ function NathPointBrod() {
       {/* ================= BOUTIQUE ================= */}
       {!enAtelier && (
         <>
-          <header className="entete"><Logo /></header>
+          <header className="entete entete-boutique">
+            <div className="entete-boutique-bar">
+              <PWAInstallButton variant="boutique" />
+              <button
+                type="button"
+                className="btn-acces-atelier"
+                onClick={() => { window.location.hash = "#atelier"; }}
+                aria-label="Passer en mode Atelier"
+              >
+                <Lock size={14} />
+                <span>{utilisateur ? "Mon Atelier" : "Atelier"}</span>
+              </button>
+            </div>
+            <Logo />
+          </header>
           <div className="bandeau">
             Chaque pièce est unique et déjà confectionnée. Un coup de cœur&nbsp;?
             Réservez-la : elle est <strong>mise de côté 1 semaine</strong>, sans paiement en ligne.
@@ -1162,7 +1179,8 @@ function NathPointBrod() {
           <header className="entete">
             <Logo petit />
             <div className="barre-session">
-              <span>{utilisateur.email}</span>
+              <span className="session-email">{utilisateur.email}</span>
+              <PWAInstallButton variant="atelier" allowApkGuideWhenInstalled />
               <button className="retour-lien" onClick={() => window.location.hash = ""}>Voir la boutique</button>
               <button className="retour-lien" onClick={() => auth.signOut()}>Se déconnecter</button>
             </div>
@@ -2258,6 +2276,71 @@ function NathPointBrod() {
             .map((a) => ({ id: "art-" + a.id, name: a.nom || a.ref || "Pièce boutique", dataUrl: a.photo }))}
           onToast={montrerToast}
         />
+      )}
+
+      {!enAtelier && utilisateur && (
+        <button
+          type="button"
+          className="retour-atelier-fab"
+          onClick={() => { window.location.hash = "#atelier"; }}
+          aria-label="Revenir en mode Atelier"
+        >
+          <Scissors size={16} />
+          <span>Atelier</span>
+        </button>
+      )}
+
+      {enAtelier && utilisateur && (
+        <nav className="atelier-mobile-nav" aria-label="Navigation mobile Atelier">
+          <button
+            type="button"
+            className={"atelier-mnav-btn" + (ongletG === "creer" ? " actif" : "")}
+            onClick={() => { setOngletG("creer"); setSousEcran("choix"); }}
+          >
+            <Scissors size={18} />
+            <span>Créer</span>
+          </button>
+          <button
+            type="button"
+            className={"atelier-mnav-btn" + (ongletG === "publier" ? " actif" : "")}
+            onClick={() => { setOngletG("publier"); setSousEcran("choix"); }}
+          >
+            <span className="atelier-mnav-icon-wrap">
+              <Camera size={18} />
+              {enAttente.length > 0 && <span className="atelier-mnav-badge">{enAttente.length}</span>}
+            </span>
+            <span>Publier</span>
+          </button>
+          <button
+            type="button"
+            className={"atelier-mnav-btn" + (ongletG === "resa" ? " actif" : "")}
+            onClick={() => { setOngletG("resa"); setSousEcran("choix"); }}
+          >
+            <span className="atelier-mnav-icon-wrap">
+              <Heart size={18} />
+              {reservations.filter((r) => !r.statut).length > 0 && (
+                <span className="atelier-mnav-badge">{reservations.filter((r) => !r.statut).length}</span>
+              )}
+            </span>
+            <span>Résa</span>
+          </button>
+          <button
+            type="button"
+            className={"atelier-mnav-btn" + (ongletG === "news" ? " actif" : "")}
+            onClick={() => { setOngletG("news"); setSousNews("post"); setSousEcran("choix"); }}
+          >
+            <Sparkles size={18} />
+            <span>Studio</span>
+          </button>
+          <button
+            type="button"
+            className="atelier-mnav-btn boutique-switch"
+            onClick={() => { window.location.hash = ""; }}
+          >
+            <Store size={18} />
+            <span>Boutique</span>
+          </button>
+        </nav>
       )}
 
       {toast && <div className="toast">{toast}</div>}

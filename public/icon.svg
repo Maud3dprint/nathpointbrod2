@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#FFFDF8" />
+  <!-- Soft studio blush & sunlit glow -->
+  <circle cx="256" cy="264" r="168" fill="#FFEFF4" />
+  <circle cx="256" cy="264" r="134" fill="#FFFDF8" />
+  <!-- Embroidery hoop top screw -->
+  <rect x="234" y="68" width="44" height="24" rx="8" fill="#E3B36C" />
+  <rect x="246" y="54" width="20" height="20" rx="5" fill="#C99448" />
+  <!-- Wooden embroidery hoop double ring -->
+  <circle cx="256" cy="264" r="154" fill="none" stroke="#E3B36C" stroke-width="22" />
+  <circle cx="256" cy="264" r="136" fill="none" stroke="#F4D79A" stroke-width="6" />
+  <!-- Stitched dashed inner border -->
+  <circle cx="256" cy="264" r="118" fill="none" stroke="#F08AA8" stroke-width="5" stroke-dasharray="12 10" stroke-linecap="round" />
+  <!-- Embroidered heart + decorative flower stitches -->
+  <path d="M256 326 C256 326 184 282 184 232 C184 202 208 184 232 184 C246 184 256 194 256 204 C256 194 266 184 280 184 C304 184 328 202 328 232 C328 282 256 326 256 326 Z" fill="#F28AA8" />
+  <!-- Golden needle passing through -->
+  <line x1="336" y1="168" x2="178" y2="338" stroke="#2D2527" stroke-width="10" stroke-linecap="round" />
+  <circle cx="328" cy="177" r="5" fill="#FFFDF8" />
+  <!-- Flowing sunlit thread curve -->
+  <path d="M336 168 C372 198 370 264 334 294 C302 320 268 354 292 378" fill="none" stroke="#F3C93A" stroke-width="8" stroke-linecap="round" />
+  <!-- Small sparkle accent -->
+  <circle cx="196" cy="192" r="8" fill="#F3C93A" />
+  <circle cx="324" cy="316" r="7" fill="#9ED6C1" />
+</svg>

@@ -238,6 +238,15 @@ export default function PublicationCreatorStudio({
   const [mode, setMode] = useState<StudioMode>("photo");
   const [tab, setTab] = useState<SimpleTab>("style");
   const [mediaSourceTab, setMediaSourceTab] = useState<"stock" | "boutique">("boutique");
+  const [winWidth, setWinWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024
+  );
+
+  useEffect(() => {
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const [design, setDesign] = useState<CreatorDesignState>(() => createInitialDesign(null));
   const [history, setHistory] = useState<CreatorDesignState[]>([]);
@@ -1276,23 +1285,24 @@ export default function PublicationCreatorStudio({
     : MUSIC_MOOD_LABELS[design.musicMood] || "Sans musique";
 
   const dims = getFormatDims(design.format);
-  // Exact proportional stage size: prevents CSS stretching/distortion in 9:16, 4:5, 1:1, 16:9!
-  const maxStageW = 328;
-  const maxStageH = 435;
+  // Exact proportional stage size: prevents CSS stretching/distortion AND fits phone screens cleanly!
+  const isPhone = winWidth < 640;
+  const maxStageW = isPhone ? Math.max(196, Math.min(268, winWidth - 52)) : 328;
+  const maxStageH = isPhone ? 255 : 435;
   const stageScale = Math.min(maxStageW / dims.w, maxStageH / dims.h);
   const stageW = Math.round(dims.w * stageScale);
   const stageH = Math.round(dims.h * stageScale);
 
   return (
-    <div className="w-full font-[Poppins,sans-serif] text-[#2D2527]">
+    <div className="w-full max-w-full font-[Poppins,sans-serif] text-[#2D2527]">
       {/* ==================== SINGLE COMPACT TOP BAR ==================== */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EFE7DF]">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-3 mb-3 border-b border-[#EFE7DF]">
         {/* Mode Switch: Post Photo vs Vidéo / Reel */}
-        <div className="inline-flex bg-[#F5EFE9] p-1 rounded-xl">
+        <div className="grid grid-cols-2 sm:inline-flex bg-[#F5EFE9] p-1 rounded-xl w-full sm:w-auto">
           <button
             type="button"
             onClick={() => switchMode("photo")}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[42px] sm:min-h-[38px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               mode === "photo" ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs" : "text-[#6A5D61]"
             }`}
           >
@@ -1302,7 +1312,7 @@ export default function PublicationCreatorStudio({
           <button
             type="button"
             onClick={() => switchMode("reel")}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[42px] sm:min-h-[38px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               mode === "reel" ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs" : "text-[#6A5D61]"
             }`}
           >
@@ -1311,69 +1321,78 @@ export default function PublicationCreatorStudio({
           </button>
         </div>
 
-        {/* Compact Format Picker */}
-        <div className="flex items-center gap-1">
-          {(["portrait", "story", "carre"] as CreatorFormat[]).map((fId) => {
-            const f = CREATOR_FORMATS.find((x) => x.id === fId)!;
-            const on = design.format === fId;
-            return (
-              <button
-                key={fId}
-                type="button"
-                onClick={() => updateDesign((p) => ({ ...p, format: fId }))}
-                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                  on
-                    ? "bg-[#FDF3C7] border-[#E6C768] text-[#2D2527]"
-                    : "bg-white border-[#EAE2DA] text-[#6B5E62] hover:border-[#D4C8BD]"
-                }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Compact Format Picker + Actions Row */}
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto sm:flex-1">
+          <div className="flex items-center gap-1">
+            {(["portrait", "story", "carre"] as CreatorFormat[]).map((fId) => {
+              const f = CREATOR_FORMATS.find((x) => x.id === fId)!;
+              const on = design.format === fId;
+              return (
+                <button
+                  key={fId}
+                  type="button"
+                  onClick={() => updateDesign((p) => ({ ...p, format: fId }))}
+                  className={`min-h-[38px] sm:min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                    on
+                      ? "bg-[#FDF3C7] border-[#E6C768] text-[#2D2527]"
+                      : "bg-white border-[#EAE2DA] text-[#6B5E62] hover:border-[#D4C8BD]"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Undo + ONE Clear Primary Download Button */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={undo}
-            disabled={history.length === 0}
-            className="w-9 h-9 rounded-xl bg-white border border-[#E7DED5] text-[#5E5257] flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[#FAF5EF]"
-            title="Annuler"
-          >
-            <Undo2 size={15} />
-          </button>
-          {mode === "photo" && hasPhotoAnimation && (
+          {/* Undo + ONE Clear Primary Download Button */}
+          <div className="flex items-center gap-1.5 ml-auto sm:ml-0">
+            <button
+              type="button"
+              onClick={undo}
+              disabled={history.length === 0}
+              className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-white border border-[#E7DED5] text-[#5E5257] flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[#FAF5EF]"
+              title="Annuler"
+              aria-label="Annuler la dernière modification"
+            >
+              <Undo2 size={15} />
+            </button>
+            {mode === "photo" && hasPhotoAnimation && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={handleDownloadStillPng}
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-white border border-[#E7DED5] text-[#2D2527] text-xs font-bold hover:bg-[#FAF5EF] disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
+                title="Enregistrer en image fixe PNG"
+              >
+                PNG
+              </button>
+            )}
             <button
               type="button"
               disabled={exporting}
-              onClick={handleDownloadStillPng}
-              className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E7DED5] text-[#2D2527] text-xs font-bold hover:bg-[#FAF5EF] disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
-              title="Enregistrer en image fixe PNG"
+              onClick={handlePrimaryDownload}
+              className="min-h-[40px] px-3.5 sm:px-4 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold flex items-center gap-1.5 shadow-xs hover:bg-[#413639] disabled:opacity-55 transition cursor-pointer whitespace-nowrap"
             >
-              PNG fixe
+              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              <span>
+                {exporting
+                  ? exportProgress !== null
+                    ? `${exportProgress}%…`
+                    : "Export…"
+                  : mode === "reel"
+                  ? isPhone
+                    ? "Vidéo"
+                    : "Télécharger la vidéo"
+                  : hasPhotoAnimation
+                  ? isPhone
+                    ? "Animé"
+                    : "Télécharger animé"
+                  : isPhone
+                  ? "Enregistrer"
+                  : "Télécharger l'image"}
+              </span>
             </button>
-          )}
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={handlePrimaryDownload}
-            className="min-h-[40px] px-4 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold flex items-center gap-1.5 shadow-xs hover:bg-[#413639] disabled:opacity-55 transition cursor-pointer whitespace-nowrap"
-          >
-            {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-            <span>
-              {exporting
-                ? exportProgress !== null
-                  ? `Export ${exportProgress}%…`
-                  : "Préparation…"
-                : mode === "reel"
-                ? "Télécharger la vidéo"
-                : hasPhotoAnimation
-                ? "Télécharger animé"
-                : "Télécharger l'image"}
-            </span>
-          </button>
+          </div>
         </div>
       </div>
 
@@ -1609,18 +1628,19 @@ export default function PublicationCreatorStudio({
 
         {/* ---------------- RIGHT COLUMN : 5 CLEAN SINGLE-LINE TABS ---------------- */}
         <div className="bg-white rounded-2xl border border-[#EFE7DF] flex flex-col overflow-hidden lg:max-h-[585px]">
-          {/* 5 Clean Tabs */}
+          {/* 5 Clean Tabs (stacked icon + short label on phones for 100% fit) */}
           <div className="grid grid-cols-5 border-b border-[#EFE7DF] bg-[#FAF6F1] p-1 gap-1 shrink-0">
             {(
               [
-                { id: "style", label: "Style", icon: Sparkles },
-                { id: "medias", label: "Médias", icon: ImageIcon },
-                { id: "texte", label: "Texte", icon: Type },
-                { id: "deco", label: "Anim. & Déco", icon: Star },
-                { id: "musique", label: "Musique", icon: Music },
+                { id: "style", label: "Style", shortLabel: "Style", icon: Sparkles },
+                { id: "medias", label: "Médias", shortLabel: "Médias", icon: ImageIcon },
+                { id: "texte", label: "Texte", shortLabel: "Texte", icon: Type },
+                { id: "deco", label: "Anim. & Déco", shortLabel: "Déco", icon: Star },
+                { id: "musique", label: "Musique", shortLabel: "Son", icon: Music },
               ] as Array<{
                 id: SimpleTab;
                 label: string;
+                shortLabel: string;
                 icon: React.ComponentType<{ size?: number }>;
               }>
             ).map((t) => {
@@ -1631,14 +1651,15 @@ export default function PublicationCreatorStudio({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`min-h-[44px] px-1 rounded-xl flex items-center justify-center gap-1 text-[11px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[48px] sm:min-h-[44px] px-1 py-1 sm:py-0 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-[10px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                     on
                       ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs"
                       : "text-[#6A5D61] hover:bg-[#F2EAE2]"
                   }`}
                 >
-                  <Icon size={14} />
-                  <span className="truncate">{t.label}</span>
+                  <Icon size={15} />
+                  <span className="sm:hidden">{t.shortLabel}</span>
+                  <span className="hidden sm:inline truncate">{t.label}</span>
                 </button>
               );
             })}
