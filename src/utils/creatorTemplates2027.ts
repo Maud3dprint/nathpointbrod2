@@ -60,6 +60,7 @@ export interface CreatorDesignState {
   warmth: number;
   showLogo: boolean;
   brandText?: string;
+  hideCardBg?: boolean;
   showStitch: boolean;
   musicMood: MusicMood;
   customMusicId: string | null;
@@ -476,12 +477,147 @@ export function createInitialDesign(firstPhoto?: string | null): CreatorDesignSt
     warmth: 0,
     showLogo: true,
     brandText: "Nath Point Brod",
+    hideCardBg: false,
     showStitch: false,
     musicMood: "lofi",
     customMusicId: null,
     textAnim: "aucune",
     accessories: [],
   };
+}
+
+export function createBlankDesign(format: CreatorFormat = "portrait"): CreatorDesignState {
+  return {
+    ...createInitialDesign(null),
+    format,
+    templateId: "glass",
+    palette: "creme",
+    kicker: "",
+    title: "",
+    subtitle: "",
+    badge: "",
+    cta: "",
+    caption: "",
+    photos: [null, null, null],
+    showLogo: false,
+    brandText: "",
+    hideCardBg: false,
+    textOffsetX: 0,
+    textOffsetY: 0,
+    badgeOffsetX: 0,
+    badgeOffsetY: 0,
+    photoZoom: 1,
+    photoOffsetX: 0,
+    photoOffsetY: 0,
+    filterId: "naturel",
+    textAnim: "aucune",
+    accessories: [],
+  };
+}
+
+export interface CanvasOverlayRect {
+  left: number;   // % (0..100)
+  top: number;    // % (0..100)
+  width: number;  // % (0..100)
+  height: number; // % (0..100)
+}
+
+export function getCanvasInteractiveZones(design: CreatorDesignState): {
+  brand: CanvasOverlayRect | null;
+  badge: CanvasOverlayRect | null;
+  textblock: CanvasOverlayRect | null;
+} {
+  const { w: W, h: H } = getFormatDims(design.format);
+  const s = W / 1080;
+  const isStory = design.format === "story";
+  const isBanner = design.format === "banniere";
+  const brandLabel = (design.brandText ?? "Nath Point Brod").trim();
+  const showBrand = Boolean(design.showLogo && brandLabel);
+  const hasBadge = Boolean(design.badge.trim());
+  const hasAnyText = Boolean(
+    design.kicker.trim() || design.title.trim() || design.subtitle.trim() || design.cta.trim()
+  );
+
+  const toPct = (x: number, y: number, w: number, h: number): CanvasOverlayRect => ({
+    left: Math.max(0.5, Math.min(96, (x / W) * 100)),
+    top: Math.max(0.5, Math.min(96, (y / H) * 100)),
+    width: Math.max(8, Math.min(98, (w / W) * 100)),
+    height: Math.max(4, Math.min(92, (h / H) * 100)),
+  });
+
+  // 1. Brand zone
+  let brand: CanvasOverlayRect | null = null;
+  if (showBrand) {
+    const bw = Math.min(W * 0.56, Math.max(240 * s, brandLabel.length * 20 * s + 44 * s));
+    const bh = 54 * s;
+    if (design.templateId === "marche_drop") {
+      const by = (isStory ? 108 : 66) * s - 38 * s;
+      brand = toPct(W / 2 - bw / 2, by, bw, bh);
+    } else if (design.templateId === "lookbook_split" || design.templateId === "bento") {
+      brand = toPct(40 * s, 34 * s, bw, bh);
+    } else if (design.templateId === "tambour_2027" || design.templateId === "polaroid_atelier") {
+      brand = toPct(44 * s, 34 * s, bw, bh);
+    } else {
+      const by = (isStory ? 102 : 68) * s - 38 * s;
+      brand = toPct(44 * s, by, bw, bh);
+    }
+  }
+
+  // 2. Badge zone
+  let badge: CanvasOverlayRect | null = null;
+  if (hasBadge) {
+    const bw = Math.min(W * 0.44, Math.max(165 * s, design.badge.trim().length * 16 * s + 54 * s));
+    const bh = 58 * s;
+    const defaultX = design.templateId === "marche_drop" || design.templateId === "tiktok_reel" || design.templateId === "bento"
+      ? W - 270 * s
+      : W - 280 * s;
+    const defaultY = design.templateId === "marche_drop"
+      ? Math.round((isStory ? 175 : 108) * s) + 24 * s
+      : design.templateId === "glass" || design.templateId === "editorial" || design.templateId === "tiktok_reel"
+      ? (isStory ? 62 : 34) * s
+      : 36 * s;
+    const bx = Math.max(20 * s, Math.min(W - bw - 20 * s, defaultX + design.badgeOffsetX * W));
+    const by = Math.max(20 * s, Math.min(H - bh - 20 * s, defaultY + design.badgeOffsetY * H));
+    badge = toPct(bx - 6 * s, by - 4 * s, bw + 12 * s, bh + 8 * s);
+  }
+
+  // 3. Text block / Card zone
+  let textblock: CanvasOverlayRect | null = null;
+  if (hasAnyText) {
+    const dx = design.textOffsetX * W;
+    const dy = design.textOffsetY * H;
+    if (design.templateId === "glass") {
+      const cardPad = Math.round(52 * s);
+      const cardW = W - cardPad * 2;
+      const cardH = Math.round((isStory ? 390 : isBanner ? 245 : 330) * s);
+      const cardX = cardPad + dx;
+      const cardY = H - cardH - Math.round((isStory ? 116 : 52) * s) + dy;
+      textblock = toPct(cardX, cardY, cardW, cardH);
+    } else if (design.templateId === "bento") {
+      const pad = Math.round(44 * s);
+      const gap = Math.round(18 * s);
+      const innerW = W - pad * 2;
+      const topY = showBrand ? Math.round(112 * s) : pad;
+      const availH = H - topY - pad;
+      const topRowH = Math.round(availH * 0.56);
+      const botRowH = availH - topRowH - gap;
+      const wBotPhoto = Math.round((innerW - gap) * 0.36);
+      const wCard = innerW - gap - wBotPhoto;
+      const botY = topY + topRowH + gap;
+      textblock = toPct(pad + wBotPhoto + gap, botY, wCard, botRowH);
+    } else if (design.templateId === "editorial") {
+      const cardH = Math.round((isStory ? 420 : isBanner ? 240 : 350) * s);
+      textblock = toPct(44 * s + dx, H - cardH - 28 * s + dy, W - 88 * s, cardH);
+    } else if (design.templateId === "tiktok_reel") {
+      const topY = H * (isStory ? 0.58 : 0.54) + dy;
+      textblock = toPct(54 * s + dx, topY, W - 108 * s, H - topY - 40 * s);
+    } else {
+      const blockH = Math.round((isStory ? 390 : isBanner ? 210 : 300) * s);
+      textblock = toPct(48 * s + dx, H - blockH - 24 * s + dy, W - 96 * s, blockH);
+    }
+  }
+
+  return { brand, badge, textblock };
 }
 
 export function getFormatDims(format: CreatorFormat): { w: number; h: number } {
@@ -580,7 +716,8 @@ function drawCoverPhoto(
   design: CreatorDesignState,
   slotIndex: number,
   extraZoom = 1,
-  useArch = false
+  useArch = false,
+  options?: { isBlankPage?: boolean; isExport?: boolean }
 ) {
   const pal = STUDIO_PALETTES[design.palette] || STUDIO_PALETTES.creme;
   ctx.save();
@@ -611,17 +748,22 @@ function drawCoverPhoto(
       ctx.fillStyle = `rgba(243, 214, 23, ${Math.min(0.09, (design.warmth - 6) / 240)})`;
       ctx.fillRect(x, y, w, h);
     }
+  } else if (options?.isBlankPage) {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(x, y, w, h);
   } else {
     const grad = ctx.createLinearGradient(x, y, x + w, y + h);
     grad.addColorStop(0, pal.photos[slotIndex % 2]);
-    grad.addColorStop(1, "#FFFDF8");
+    grad.addColorStop(1, "#FFFFFF");
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, w, h);
 
-    ctx.fillStyle = "rgba(58, 50, 52, 0.45)";
-    ctx.textAlign = "center";
-    ctx.font = `500 ${Math.round(Math.min(w, h) * 0.044)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(slotIndex === 0 ? "Ajoutez votre photo" : `Photo ${slotIndex + 1}`, x + w / 2, y + h / 2);
+    if (!options?.isExport) {
+      ctx.fillStyle = "rgba(58, 50, 52, 0.38)";
+      ctx.textAlign = "center";
+      ctx.font = `500 ${Math.round(Math.min(w, h) * 0.042)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText(slotIndex === 0 ? "Ajoutez votre photo" : `Photo ${slotIndex + 1}`, x + w / 2, y + h / 2);
+    }
   }
 
   ctx.restore();
@@ -730,6 +872,7 @@ export function drawCreatorDesignToCanvas(
     animTimeSec?: number;
     showSafeGuides?: boolean;
     selectedAccessoryId?: string | null;
+    isExport?: boolean;
   }
 ) {
   const s = W / 1080;
@@ -770,22 +913,35 @@ export function drawCreatorDesignToCanvas(
       ? "#F3D617"
       : "#C8A79A";
 
-  ctx.save();
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = pal.bandeau;
-  ctx.fillRect(0, 0, W, H);
-
   const brandLabel = (design.brandText ?? "Nath Point Brod").trim();
   const showBrand = Boolean(design.showLogo && brandLabel);
   const hasAnyText = Boolean(
     design.kicker.trim() || design.title.trim() || design.subtitle.trim() || design.cta.trim()
   );
+  const hasAnyPhoto = images.some((im) => Boolean(im && im.naturalWidth > 0));
+  const isBlankPage =
+    !hasAnyPhoto &&
+    !showBrand &&
+    !hasAnyText &&
+    !design.badge.trim() &&
+    (design.accessories?.length || 0) === 0;
+  const photoOpts = { isBlankPage, isExport: Boolean(options?.isExport) };
+
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = isBlankPage ? "#FFFFFF" : pal.bandeau;
+  ctx.fillRect(0, 0, W, H);
+
+  if (isBlankPage) {
+    ctx.restore();
+    return;
+  }
 
   // =========================================================================
   // 1. VERRE DOUX 2027 (Frosted luminous floating card over full-bleed photo)
   // =========================================================================
   if (design.templateId === "glass") {
-    drawCoverPhoto(ctx, images[0], 0, 0, W, H, 0, design, 0, animZoom);
+    drawCoverPhoto(ctx, images[0], 0, 0, W, H, 0, design, 0, animZoom, false, photoOpts);
 
     if (hasAnyText) {
       const cardPad = Math.round(52 * s);
@@ -803,22 +959,24 @@ export function drawCreatorDesignToCanvas(
         ctx.scale(animScale, animScale);
         ctx.translate(-cxCard, -cyCard);
       }
-      ctx.shadowColor = "rgba(38, 28, 32, 0.14)";
-      ctx.shadowBlur = 36 * s;
-      ctx.shadowOffsetY = 12 * s;
-      roundRect(ctx, cardX, cardY, cardW, cardH, 34 * s);
-      ctx.fillStyle = isDarkPal
-        ? "rgba(109, 7, 26, 0.82)"
-        : design.palette === "rose"
-        ? "rgba(255, 244, 248, 0.88)"
-        : design.palette === "jaune"
-        ? "rgba(254, 249, 224, 0.90)"
-        : "rgba(255, 253, 249, 0.88)";
-      ctx.fill();
-      ctx.shadowColor = "transparent";
-      ctx.lineWidth = 1.5 * s;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-      ctx.stroke();
+      if (!design.hideCardBg) {
+        ctx.shadowColor = "rgba(38, 28, 32, 0.14)";
+        ctx.shadowBlur = 36 * s;
+        ctx.shadowOffsetY = 12 * s;
+        roundRect(ctx, cardX, cardY, cardW, cardH, 34 * s);
+        ctx.fillStyle = isDarkPal
+          ? "rgba(109, 7, 26, 0.82)"
+          : design.palette === "rose"
+          ? "rgba(255, 244, 248, 0.88)"
+          : design.palette === "jaune"
+          ? "rgba(254, 249, 224, 0.90)"
+          : "rgba(255, 253, 249, 0.88)";
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        ctx.lineWidth = 1.5 * s;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.stroke();
+      }
 
       const innerPad = 46 * s;
       const textMaxW = cardW - innerPad * 2;
@@ -1546,7 +1704,7 @@ export async function exportCreatorPng(design: CreatorDesignState): Promise<stri
   if (!ctx) throw new Error("Canvas indisponible.");
 
   const imgs = await Promise.all(design.photos.slice(0, 3).map(loadImg));
-  drawCreatorDesignToCanvas(ctx, w, h, design, imgs, { animProgress: 0, showSafeGuides: false });
+  drawCreatorDesignToCanvas(ctx, w, h, design, imgs, { animProgress: 0, showSafeGuides: false, isExport: true });
   return canvas.toDataURL("image/png");
 }
 

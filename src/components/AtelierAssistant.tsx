@@ -25,6 +25,10 @@ import {
 } from "lucide-react";
 import { fetchAiWithRetry } from "../utils/apiBase";
 import {
+  runFreeLocalGuideAssistant,
+  runFreeLocalStudioAssistant,
+} from "../utils/freeLocalAssistant";
+import {
   PhotoBgCustomOptions,
   PhotoBgSceneId,
   replacePhotoBackgroundFree,
@@ -654,27 +658,40 @@ export default function AtelierAssistant({
         }
       }
 
-      const resp = await fetchAiWithRetry("/api/assistant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          assistantMode: activeMode,
-          message: texte,
-          history: historique.slice(0, -1),
-          context,
-          currentPrefs: prefs,
-          images: aiImages,
-          currentCreative: activeMode === "studio" ? creationEnCours?.spec ?? null : null,
-        }),
-      });
-
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(
-          typeof data?.error === "string"
-            ? data.error
-            : "L'assistant n'a pas pu répondre pour le moment."
+      // Try live free Gemini backend first (fast timeout); if busy/offline/quota-limited,
+      // seamlessly fall back to the 100% free built-in always-connected engine so it NEVER blocks!
+      let data: Record<string, any> | null = null;
+      try {
+        const resp = await fetchAiWithRetry(
+          "/api/assistant",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              assistantMode: activeMode,
+              message: texte,
+              history: historique.slice(0, -1),
+              context,
+              currentPrefs: prefs,
+              images: aiImages,
+              currentCreative: activeMode === "studio" ? creationEnCours?.spec ?? null : null,
+            }),
+          },
+          18000
         );
+        const parsed = await resp.json().catch(() => null);
+        if (resp.ok && parsed && typeof parsed.reply === "string") {
+          data = parsed;
+        }
+      } catch {
+        data = null;
+      }
+
+      if (!data) {
+        data =
+          activeMode === "guide"
+            ? runFreeLocalGuideAssistant(texte)
+            : runFreeLocalStudioAssistant(texte, photosPourCeTour.length > 0);
       }
 
       const changes: AppearanceChanges = data.changes || {};
@@ -818,17 +835,17 @@ export default function AtelierAssistant({
         caption: creativeSpec?.caption,
       };
       setTargetMessages((prev) => [...prev, aiMsg]);
-    } catch (err: unknown) {
-      const messageErreur =
-        err instanceof Error
-          ? err.message
-          : "Impossible de joindre l'assistant pour l'instant.";
+    } catch {
+      const localBackup =
+        activeMode === "guide"
+          ? runFreeLocalGuideAssistant(texte)
+          : runFreeLocalStudioAssistant(texte, photosPourCeTour.length > 0);
       setTargetMessages((prev) => [
         ...prev,
         {
-          id: "err-" + Date.now(),
+          id: "loc-" + Date.now(),
           role: "assistant",
-          text: messageErreur + " Réessayez dans un instant.",
+          text: localBackup.reply,
         },
       ]);
     } finally {
@@ -890,10 +907,10 @@ export default function AtelierAssistant({
           type="button"
           className="assistant-fab"
           onClick={() => setOuvert(true)}
-          aria-label="Ouvrir l'assistant d'aide atelier"
+          aria-label="Ouvrir les assistants IA Appli et Création"
         >
           <Sparkles size={18} />
-          <span>Besoin d'aide ?</span>
+          <span>IA Appli &amp; Création</span>
           {customActif && <span className="assistant-fab-dot" title="Affichage personnalisé actif" />}
         </button>
       )}
@@ -907,7 +924,7 @@ export default function AtelierAssistant({
           }}
           role="dialog"
           aria-modal="true"
-          aria-label="Assistant Atelier Nath Point Brod"
+          aria-label="Assistants IA Nath Point Brod"
         >
           <div className="assistant-panneau" onClick={(e) => e.stopPropagation()}>
             <div className="assistant-tete">
@@ -923,8 +940,8 @@ export default function AtelierAssistant({
                   </div>
                   <div className="assistant-soustitre">
                     {assistantMode === "guide"
-                      ? "Questions uniquement sur le fonctionnement de l'appli"
-                      : "Retouche fond photo, publications, vidéos & musiques"}
+                      ? "Uniquement le fonctionnement de l'appli · Toujours disponible"
+                      : "Photos, fonds, publications & vidéos · Toujours disponible"}
                   </div>
                 </div>
               </div>
@@ -941,7 +958,7 @@ export default function AtelierAssistant({
               </button>
             </div>
 
-            {/* 2 DISTINCT AIs SWITCHER */}
+            {/* 2 DISTINCT AIs SWITCHER — 1-TAP EASY CHOICE */}
             <div className="grid grid-cols-2 gap-1.5 px-3 py-2 bg-[#FAF5F0] border-b border-[#EFE3DA]">
               <button
                 type="button"
@@ -951,14 +968,20 @@ export default function AtelierAssistant({
                   setVue("chat");
                   setShowHistorique(false);
                 }}
-                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-[46px] px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer flex flex-col justify-center ${
                   assistantMode === "guide"
                     ? "bg-[#6D071A] text-white shadow-sm"
-                    : "bg-white text-[#5E5257] border border-[#E6D9CE]"
+                    : "bg-white text-[#2D2527] border border-[#E6D9CE] hover:border-[#6D071A]/40"
                 }`}
               >
-                <span>❓</span>
-                <span>IA Aide Appli</span>
+                <span className="text-xs font-bold leading-tight">❓ IA Aide Appli</span>
+                <span
+                  className={`text-[10px] leading-tight mt-0.5 ${
+                    assistantMode === "guide" ? "text-white/85" : "text-[#7A6C70]"
+                  }`}
+                >
+                  Comment utiliser l&apos;appli
+                </span>
               </button>
               <button
                 type="button"
@@ -967,14 +990,20 @@ export default function AtelierAssistant({
                   setAssistantMode("studio");
                   setVue("chat");
                 }}
-                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-[46px] px-2.5 py-1.5 rounded-xl text-left transition cursor-pointer flex flex-col justify-center ${
                   assistantMode === "studio"
                     ? "bg-[#6D071A] text-white shadow-sm"
-                    : "bg-white text-[#5E5257] border border-[#E6D9CE]"
+                    : "bg-white text-[#2D2527] border border-[#E6D9CE] hover:border-[#6D071A]/40"
                 }`}
               >
-                <Sparkles size={13} />
-                <span>IA Photo &amp; Création</span>
+                <span className="text-xs font-bold leading-tight">✨ IA Photo &amp; Création</span>
+                <span
+                  className={`text-[10px] leading-tight mt-0.5 ${
+                    assistantMode === "studio" ? "text-white/85" : "text-[#7A6C70]"
+                  }`}
+                >
+                  Retouches, posts &amp; vidéos
+                </span>
               </button>
             </div>
 

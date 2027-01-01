@@ -41,10 +41,12 @@ import {
   CreatorOccasion2027,
   CreatorTemplateId,
   OCCASIONS_2027,
+  createBlankDesign,
   createInitialDesign,
   drawCreatorDesignToCanvas,
   exportCreatorPng,
   exportCreatorVideoWithMusic,
+  getCanvasInteractiveZones,
   getFormatDims,
   getTemplateSlotCount,
 } from "../utils/creatorTemplates2027";
@@ -94,6 +96,7 @@ import {
   getBuiltinMusicUrl,
 } from "../utils/studioVideoMusic";
 import { fetchAiWithRetry } from "../utils/apiBase";
+import { runFreeLocalStudioAssistant } from "../utils/freeLocalAssistant";
 import {
   SavedPublicationDraft,
   deletePublicationDraft,
@@ -134,6 +137,7 @@ interface PublicationCreatorStudioProps {
 
 type StudioMode = "photo" | "reel";
 type SimpleTab = "style" | "medias" | "texte" | "deco" | "musique";
+type SelectedCanvasElement = null | "brand" | "badge" | "textblock" | "photo";
 
 function MiniAccessoryPreview({
   kind,
@@ -300,6 +304,7 @@ export default function PublicationCreatorStudio({
     null,
   ]);
   const [selectedAccessoryId, setSelectedAccessoryId] = useState<string | null>(null);
+  const [selectedElement, setSelectedElement] = useState<SelectedCanvasElement>(null);
   const [isPlayingPhotoAnim, setIsPlayingPhotoAnim] = useState(false);
   const photoAnimRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -454,19 +459,21 @@ export default function PublicationCreatorStudio({
     return () => window.clearTimeout(t);
   }, [studioView, persistCurrentDraft]);
 
-  const startNewPublication = (initialMode: StudioMode = "photo") => {
+  const startNewPublication = (initialMode: StudioMode = "photo", startBlank = false) => {
     stopReelPlayback();
     setIsPlayingPhotoAnim(false);
     setSelectedAccessoryId(null);
+    setSelectedElement(null);
     originalSlotPhotosRef.current = {};
     setCurrentDraftId(`pub_${Date.now()}`);
     setCurrentDraftCreatedAt(Date.now());
     setMode(initialMode);
-    const fresh = createInitialDesign(null);
+    const targetFormat: CreatorFormat = initialMode === "reel" ? "story" : "portrait";
+    const fresh = startBlank ? createBlankDesign(targetFormat) : createInitialDesign(null);
     setDesign({
       ...fresh,
       photos: [null, null, null],
-      format: initialMode === "reel" ? "story" : "portrait",
+      format: targetFormat,
     });
     setClips([]);
     setSelectedClipId(null);
@@ -478,6 +485,33 @@ export default function PublicationCreatorStudio({
     setExportedVideo(null);
     setSaveState("idle");
     setStudioView("editor");
+  };
+
+  const resetToBlankPage = () => {
+    stopReelPlayback();
+    setIsPlayingPhotoAnim(false);
+    setSelectedAccessoryId(null);
+    setSelectedElement(null);
+    originalSlotPhotosRef.current = {};
+    updateDesign((prev) => createBlankDesign(prev.format));
+    setClips([]);
+    setSelectedClipId(null);
+    notify("Écran blanc remis à zéro (Annuler ↶ pour revenir) ✓");
+  };
+
+  const removeCurrentPhoto = () => {
+    const slotToClear = design.photos[activeSlot]
+      ? activeSlot
+      : design.photos.findIndex(Boolean);
+    if (slotToClear < 0) return;
+    delete originalSlotPhotosRef.current[slotToClear];
+    updateDesign((prev) => {
+      const next = [...prev.photos];
+      next[slotToClear] = null;
+      return { ...prev, photos: next };
+    });
+    setSelectedElement(null);
+    notify("Photo supprimée ✓");
   };
 
   const openSavedDraft = (draft: SavedPublicationDraft) => {
@@ -859,6 +893,7 @@ export default function PublicationCreatorStudio({
     if (hitAcc) {
       e.currentTarget.setPointerCapture(e.pointerId);
       setSelectedAccessoryId(hitAcc.id);
+      setSelectedElement(null);
       setHistory((h) => [...h.slice(-12), design]);
       dragRef.current = {
         active: true,
@@ -874,11 +909,17 @@ export default function PublicationCreatorStudio({
 
     if (mode === "reel") {
       setSelectedAccessoryId(null);
+      setSelectedElement(null);
       toggleReelPlayback();
       return;
     }
 
     setSelectedAccessoryId(null);
+    if (design.photos.some(Boolean)) {
+      setSelectedElement("photo");
+    } else {
+      setSelectedElement(null);
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     setHistory((h) => [...h.slice(-12), design]);
     dragRef.current = {
@@ -1359,26 +1400,56 @@ export default function PublicationCreatorStudio({
         }
       }
 
-      const resp = await fetchAiWithRetry("/api/creator-ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: finalPrompt,
-          currentDesign: {
-            mode,
-            format: design.format,
-            templateId: design.templateId,
-            palette: design.palette,
-            title: design.title,
-            subtitle: design.subtitle,
-            badge: design.badge,
+      let data: Record<string, any> | null = null;
+      try {
+        const resp = await fetchAiWithRetry(
+          "/api/creator-ai",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt: finalPrompt,
+              currentDesign: {
+                mode,
+                format: design.format,
+                templateId: design.templateId,
+                palette: design.palette,
+                title: design.title,
+                subtitle: design.subtitle,
+                badge: design.badge,
+              },
+              images: thumbs,
+              marches: marchesAVenir.slice(0, 2),
+            }),
           },
-          images: thumbs,
-          marches: marchesAVenir.slice(0, 2),
-        }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data?.error || "IA momentanément indisponible.");
+          18000
+        );
+        const parsed = await resp.json().catch(() => null);
+        if (resp.ok && parsed) data = parsed;
+      } catch {
+        data = null;
+      }
+
+      // 100% Free Always-Connected local fallback if server is busy/offline/quota-limited
+      if (!data) {
+        const localRes = runFreeLocalStudioAssistant(finalPrompt, photoSources.length > 0);
+        const localPatch: Partial<CreatorDesignState> = {};
+        if (localRes.creative) {
+          if (localRes.creative.palette) localPatch.palette = localRes.creative.palette;
+          if (localRes.creative.titre) localPatch.title = localRes.creative.titre;
+          if (localRes.creative.texte) localPatch.subtitle = localRes.creative.texte;
+          if (localRes.creative.badgeText) localPatch.badge = localRes.creative.badgeText;
+          if (localRes.creative.cta) localPatch.cta = localRes.creative.cta;
+          if (localRes.creative.caption) localPatch.caption = localRes.creative.caption;
+        }
+        data = {
+          reply: localRes.reply,
+          patch: localPatch,
+          photoEdit: localRes.photoEdit,
+          ideas: [],
+        };
+      }
+
       if (data.patch && Object.keys(data.patch).length > 0) {
         updateDesign((prev) => ({
           ...prev,
@@ -1410,8 +1481,9 @@ export default function PublicationCreatorStudio({
 
       setAiIdeas(Array.isArray(data.ideas) ? data.ideas : []);
       if (!promptOverride) setAiPrompt("");
-    } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : "Erreur IA.");
+    } catch {
+      const localRes = runFreeLocalStudioAssistant(finalPrompt, design.photos.some(Boolean));
+      setAiReply(localRes.reply);
     } finally {
       setAiLoading(false);
     }
@@ -1556,10 +1628,23 @@ export default function PublicationCreatorStudio({
               Commencez une publication vierge (vous placez vos photos vous-même) ou reprenez votre travail enregistré.
             </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <button
               type="button"
-              onClick={() => startNewPublication("photo")}
+              onClick={() => startNewPublication("photo", true)}
+              className="min-h-[60px] p-3.5 rounded-2xl bg-white border-2 border-[#2D2527] text-[#2D2527] flex items-center gap-3 text-left hover:bg-[#FAF6F1] active:scale-[0.99] transition cursor-pointer shadow-xs"
+            >
+              <span className="w-10 h-10 rounded-xl bg-[#F5EFE9] text-[#2D2527] flex items-center justify-center shrink-0">
+                <Square size={18} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">Page blanche (zéro)</span>
+                <span className="block text-[11px] text-[#6B5E62]">Écran blanc sans texte imposé</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => startNewPublication("photo", false)}
               className="min-h-[60px] p-3.5 rounded-2xl bg-[#2D2527] text-[#FFFDF8] flex items-center gap-3 text-left hover:bg-[#413639] active:scale-[0.99] transition cursor-pointer shadow-xs"
             >
               <span className="w-10 h-10 rounded-xl bg-[#FDF3C7] text-[#2D2527] flex items-center justify-center shrink-0">
@@ -1567,12 +1652,12 @@ export default function PublicationCreatorStudio({
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-bold">Nouvelle publication photo</span>
-                <span className="block text-[11px] text-[#E6DCE0]">Modèles vierges prêts à remplir</span>
+                <span className="block text-[11px] text-[#E6DCE0]">Modèle guidé tout modifiable</span>
               </span>
             </button>
             <button
               type="button"
-              onClick={() => startNewPublication("reel")}
+              onClick={() => startNewPublication("reel", false)}
               className="min-h-[60px] p-3.5 rounded-2xl bg-[#FFEFF4] border border-[#F3D2DF] text-[#2D2527] flex items-center gap-3 text-left hover:bg-[#FDE4ED] active:scale-[0.99] transition cursor-pointer"
             >
               <span className="w-10 h-10 rounded-xl bg-white text-[#2D2527] flex items-center justify-center shrink-0 shadow-xs">
@@ -1796,7 +1881,7 @@ export default function PublicationCreatorStudio({
         <div className="flex flex-col gap-2.5">
           <div className="bg-[#F6F1EB] rounded-2xl p-3 flex flex-col items-center justify-center border border-[#EAE1D8]">
             <div
-              className="relative rounded-xl overflow-hidden shadow-[0_14px_34px_rgba(45,37,39,0.12)] bg-[#FFFDF8] shrink-0"
+              className="relative rounded-xl shadow-[0_14px_34px_rgba(45,37,39,0.12)] bg-[#FFFFFF] shrink-0"
               style={{
                 width: `${stageW}px`,
                 height: `${stageH}px`,
@@ -1808,51 +1893,580 @@ export default function PublicationCreatorStudio({
                 onPointerMove={onStagePointerMove}
                 onPointerUp={onStagePointerUp}
                 onPointerCancel={onStagePointerUp}
-                className={`w-full h-full block touch-none ${
+                className={`w-full h-full block rounded-xl touch-none ${
                   mode === "photo" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                 }`}
               />
+
+              {/* Direct Canva-style clickable zones + instant ✕ delete buttons RIGHT ON THE PHOTO */}
+              {mode === "photo" && (() => {
+                const zones = getCanvasInteractiveZones(design);
+                return (
+                  <>
+                    {/* 1. Signature en haut (Nath Point Brod) */}
+                    {zones.brand && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedAccessoryId(null);
+                          setSelectedElement("brand");
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            setSelectedAccessoryId(null);
+                            setSelectedElement("brand");
+                          }
+                        }}
+                        title="Cliquer pour modifier ou supprimer la signature"
+                        style={{
+                          left: `${zones.brand.left}%`,
+                          top: `${zones.brand.top}%`,
+                          width: `${zones.brand.width}%`,
+                          height: `${zones.brand.height}%`,
+                        }}
+                        className={`absolute rounded-lg cursor-pointer transition group ${
+                          selectedElement === "brand"
+                            ? "ring-2 ring-[#6D071A] bg-[#6D071A]/10"
+                            : "hover:ring-2 hover:ring-[#6D071A]/70 hover:bg-white/10"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateDesign((p) => ({ ...p, showLogo: false, brandText: "" }));
+                            setSelectedElement(null);
+                          }}
+                          title="Supprimer cette signature"
+                          aria-label="Supprimer la signature"
+                          className={`absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-[#6D071A] text-white shadow-md flex items-center justify-center cursor-pointer transition ${
+                            selectedElement === "brand"
+                              ? "opacity-100 scale-100"
+                              : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
+                          }`}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 2. Étiquette / Prix (Pièce unique) */}
+                    {zones.badge && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedAccessoryId(null);
+                          setSelectedElement("badge");
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            setSelectedAccessoryId(null);
+                            setSelectedElement("badge");
+                          }
+                        }}
+                        title="Cliquer pour modifier ou supprimer l'étiquette"
+                        style={{
+                          left: `${zones.badge.left}%`,
+                          top: `${zones.badge.top}%`,
+                          width: `${zones.badge.width}%`,
+                          height: `${zones.badge.height}%`,
+                        }}
+                        className={`absolute rounded-full cursor-pointer transition group ${
+                          selectedElement === "badge"
+                            ? "ring-2 ring-[#6D071A] bg-[#6D071A]/10"
+                            : "hover:ring-2 hover:ring-[#6D071A]/70"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateDesign((p) => ({ ...p, badge: "" }));
+                            setSelectedElement(null);
+                          }}
+                          title="Supprimer l'étiquette"
+                          aria-label="Supprimer l'étiquette"
+                          className={`absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-[#6D071A] text-white shadow-md flex items-center justify-center cursor-pointer transition ${
+                            selectedElement === "badge"
+                              ? "opacity-100 scale-100"
+                              : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
+                          }`}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 3. Encadré / Bloc texte du bas (Nouveauté, Titre, Sous-titre, Site) */}
+                    {zones.textblock && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedAccessoryId(null);
+                          setSelectedElement("textblock");
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            setSelectedAccessoryId(null);
+                            setSelectedElement("textblock");
+                          }
+                        }}
+                        title="Cliquer pour modifier ou supprimer l'encadré et ses textes"
+                        style={{
+                          left: `${zones.textblock.left}%`,
+                          top: `${zones.textblock.top}%`,
+                          width: `${zones.textblock.width}%`,
+                          height: `${zones.textblock.height}%`,
+                        }}
+                        className={`absolute rounded-2xl cursor-pointer transition group ${
+                          selectedElement === "textblock"
+                            ? "ring-2 ring-[#6D071A] bg-[#6D071A]/5"
+                            : "hover:ring-2 hover:ring-[#6D071A]/70"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateDesign((p) => ({
+                              ...p,
+                              kicker: "",
+                              title: "",
+                              subtitle: "",
+                              cta: "",
+                            }));
+                            setSelectedElement(null);
+                          }}
+                          title="Supprimer tout cet encadré et ses textes"
+                          aria-label="Supprimer l'encadré"
+                          className={`absolute -top-2.5 -right-2.5 w-7 h-7 rounded-full bg-[#6D071A] text-white shadow-md flex items-center justify-center cursor-pointer transition ${
+                            selectedElement === "textblock"
+                              ? "opacity-100 scale-100"
+                              : "opacity-90 sm:opacity-0 sm:group-hover:opacity-100"
+                          }`}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 4. Floating ✕ button directly on the selected sticker */}
+                    {selectedAccessory && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeSelectedAccessory();
+                        }}
+                        title="Supprimer cet autocollant"
+                        aria-label="Supprimer cet autocollant"
+                        style={{
+                          left: `${Math.min(92, selectedAccessory.x * 100 + 6)}%`,
+                          top: `${Math.max(4, selectedAccessory.y * 100 - 8)}%`,
+                        }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-[#6D071A] text-white shadow-md flex items-center justify-center cursor-pointer z-20"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
-            {/* Footer strip inside preview container */}
+            {/* Footer strip inside preview container — Direct 1-click actions without tab hunting */}
             {mode === "photo" ? (
-              <div className="w-full mt-2 flex items-center justify-between gap-2 text-[11px] text-[#7A6C70]">
-                <span className="truncate">
-                  {selectedAccessory
-                    ? "Glissez l'accessoire sur la photo"
-                    : "Glissez le texte ou un accessoire"}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {hasPhotoAnimation && (
-                    <button
-                      type="button"
-                      onClick={() => setIsPlayingPhotoAnim((v) => !v)}
-                      className="px-2.5 py-1 rounded-lg bg-[#2D2527] text-[#FFFDF8] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#413639]"
-                    >
-                      {isPlayingPhotoAnim ? <Pause size={11} /> : <Play size={11} />}
-                      <span>{isPlayingPhotoAnim ? "Pause" : "Animer"}</span>
-                    </button>
+              <div className="w-full mt-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#7A6C70]">
+                  <button
+                    type="button"
+                    onClick={resetToBlankPage}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5DBD1] text-[#6D071A] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF1F5]"
+                    title="Tout effacer pour repartir sur un écran blanc à zéro"
+                  >
+                    <Trash2 size={12} />
+                    <span>Page blanche</span>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {hasPhotoAnimation && (
+                      <button
+                        type="button"
+                        onClick={() => setIsPlayingPhotoAnim((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#2D2527] text-[#FFFDF8] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#413639]"
+                      >
+                        {isPlayingPhotoAnim ? <Pause size={11} /> : <Play size={11} />}
+                        <span>{isPlayingPhotoAnim ? "Pause" : "Animer"}</span>
+                      </button>
+                    )}
+                    {design.photos.some(Boolean) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={removeCurrentPhoto}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#FFF1F5] border border-[#F3D2DF] text-[#6D071A] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFE3EC]"
+                          title="Supprimer uniquement la photo"
+                        >
+                          <X size={12} />
+                          <span>Retirer photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTab("medias")}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#FDF3C7] border border-[#E6C768] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#F9E9A6]"
+                          title="Retirer ou changer le fond de la photo gratuitement"
+                        >
+                          <Scissors size={12} />
+                          <span>Fond IA</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEraserOpen(true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF8FA]"
+                        >
+                          <Eraser size={12} />
+                          <span>Gommer</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* INSTANT DIRECT EDITOR BAR RIGHT BELOW THE PHOTO (NO SEARCHING IN TABS!) */}
+                <div className="w-full rounded-xl bg-white border border-[#E8DFD6] p-2.5 space-y-2">
+                  {/* 1-tap selector for every element currently on the image */}
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <span className="text-[#7A6C70] font-semibold mr-0.5">Sur l&apos;image :</span>
+                    {design.showLogo && (design.brandText ?? "Nath Point Brod").trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccessoryId(null);
+                          setSelectedElement(selectedElement === "brand" ? null : "brand");
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          selectedElement === "brand"
+                            ? "bg-[#6D071A] text-white"
+                            : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                        }`}
+                      >
+                        Signature
+                      </button>
+                    )}
+                    {design.badge.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccessoryId(null);
+                          setSelectedElement(selectedElement === "badge" ? null : "badge");
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          selectedElement === "badge"
+                            ? "bg-[#6D071A] text-white"
+                            : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                        }`}
+                      >
+                        Étiquette ({design.badge.trim().slice(0, 14)})
+                      </button>
+                    )}
+                    {(design.kicker.trim() ||
+                      design.title.trim() ||
+                      design.subtitle.trim() ||
+                      design.cta.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccessoryId(null);
+                          setSelectedElement(selectedElement === "textblock" ? null : "textblock");
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          selectedElement === "textblock"
+                            ? "bg-[#6D071A] text-white"
+                            : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                        }`}
+                      >
+                        Encadré &amp; textes
+                      </button>
+                    )}
+                    {design.photos.some(Boolean) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccessoryId(null);
+                          setSelectedElement(selectedElement === "photo" ? null : "photo");
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          selectedElement === "photo"
+                            ? "bg-[#6D071A] text-white"
+                            : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                        }`}
+                      >
+                        Photo
+                      </button>
+                    )}
+                    {(design.accessories || []).map((acc) => (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedElement(null);
+                          setSelectedAccessoryId(acc.id === selectedAccessoryId ? null : acc.id);
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold cursor-pointer transition ${
+                          selectedAccessoryId === acc.id
+                            ? "bg-[#6D071A] text-white"
+                            : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                        }`}
+                      >
+                        {acc.customText?.trim() ||
+                          CREATOR_ACCESSORY_CATALOG.find((x) => x.kind === acc.kind)?.label ||
+                          "Déco"}
+                      </button>
+                    ))}
+                    {!design.photos.some(Boolean) &&
+                      !(design.showLogo && (design.brandText ?? "").trim()) &&
+                      !design.badge.trim() &&
+                      !design.kicker.trim() &&
+                      !design.title.trim() &&
+                      !design.subtitle.trim() &&
+                      !design.cta.trim() &&
+                      (design.accessories?.length || 0) === 0 && (
+                        <span className="text-[#8B7D81] italic">Page blanche prête à créer</span>
+                      )}
+                  </div>
+
+                  {/* Direct editor for SIGNATURE */}
+                  {selectedElement === "brand" && (
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-[#F3EBE4]">
+                      <input
+                        type="text"
+                        value={design.showLogo ? design.brandText ?? "Nath Point Brod" : ""}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          updateDesign((p) => ({ ...p, brandText: v, showLogo: v.trim().length > 0 }), false);
+                        }}
+                        placeholder="Modifier la signature…"
+                        className="flex-1 min-h-[36px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs font-semibold text-[#2D2527] focus:outline-none focus:border-[#6D071A]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateDesign((p) => ({ ...p, showLogo: false, brandText: "" }));
+                          setSelectedElement(null);
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[#6D071A] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 size={13} />
+                        <span>Supprimer</span>
+                      </button>
+                    </div>
                   )}
-                  {design.photos[activeSlot] && (
-                    <>
+
+                  {/* Direct editor for ÉTIQUETTE / PRIX */}
+                  {selectedElement === "badge" && (
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-[#F3EBE4]">
+                      <input
+                        type="text"
+                        value={design.badge}
+                        onChange={(e) => updateDesign((p) => ({ ...p, badge: e.target.value }), false)}
+                        placeholder="Modifier l'étiquette ou le prix…"
+                        className="flex-1 min-h-[36px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs font-semibold text-[#2D2527] focus:outline-none focus:border-[#6D071A]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateDesign((p) => ({ ...p, badge: "" }));
+                          setSelectedElement(null);
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[#6D071A] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 size={13} />
+                        <span>Supprimer</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Direct editor for ENCADRÉ & ALL 4 TEXTS */}
+                  {selectedElement === "textblock" && (
+                    <div className="space-y-1.5 pt-1.5 border-t border-[#F3EBE4]">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-bold text-[#2D2527]">
+                          Modifier ou supprimer l&apos;encadré :
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {design.templateId === "glass" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))
+                              }
+                              className="px-2 py-1 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[10px] font-bold cursor-pointer hover:bg-[#EAE0D6]"
+                            >
+                              {design.hideCardBg ? "Remettre fond blanc" : "Retirer fond blanc"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDesign((p) => ({
+                                ...p,
+                                kicker: "",
+                                title: "",
+                                subtitle: "",
+                                cta: "",
+                              }));
+                              setSelectedElement(null);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-[#6D071A] text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 size={11} />
+                            <span>Tout supprimer</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Petite phrase (ex: NOUVEAUTÉ · PIÈCE UNIQUE) */}
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={design.kicker}
+                          onChange={(e) => updateDesign((p) => ({ ...p, kicker: e.target.value }), false)}
+                          placeholder="Petite phrase (ex : Nouveauté…)"
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#6D071A]"
+                        />
+                        {design.kicker.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, kicker: "" }))}
+                            title="Supprimer cette petite phrase"
+                            className="w-8 h-8 rounded-lg bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Titre */}
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={design.title}
+                          onChange={(e) => updateDesign((p) => ({ ...p, title: e.target.value }), false)}
+                          placeholder="Titre principal…"
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs font-semibold focus:outline-none focus:border-[#6D071A]"
+                        />
+                        {design.title.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, title: "" }))}
+                            title="Supprimer le titre"
+                            className="w-8 h-8 rounded-lg bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Sous-titre */}
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={design.subtitle}
+                          onChange={(e) => updateDesign((p) => ({ ...p, subtitle: e.target.value }), false)}
+                          placeholder="Sous-titre…"
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#6D071A]"
+                        />
+                        {design.subtitle.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, subtitle: "" }))}
+                            title="Supprimer le sous-titre"
+                            className="w-8 h-8 rounded-lg bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Bouton / Site (ex: nathpointbrod.fr) */}
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={design.cta}
+                          onChange={(e) => updateDesign((p) => ({ ...p, cta: e.target.value }), false)}
+                          placeholder="Bouton / site en bas (ex : nathpointbrod.fr)"
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#6D071A]"
+                        />
+                        {design.cta.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, cta: "" }))}
+                            title="Supprimer le bouton / site"
+                            className="w-8 h-8 rounded-lg bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Direct editor for PHOTO */}
+                  {selectedElement === "photo" && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#F3EBE4]">
                       <button
                         type="button"
                         onClick={() => setTab("medias")}
-                        className="px-2.5 py-1 rounded-lg bg-[#FDF3C7] border border-[#E6C768] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#F9E9A6]"
-                        title="Retirer ou changer le fond de la photo gratuitement"
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#2D2527] text-white text-xs font-bold cursor-pointer"
                       >
-                        <Scissors size={12} />
-                        <span>Fond IA</span>
+                        Changer la photo
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEraserOpen(true)}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF8FA]"
+                        onClick={removeCurrentPhoto}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#6D071A] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <Eraser size={12} />
-                        <span>Gommer</span>
+                        <Trash2 size={13} />
+                        <span>Supprimer la photo</span>
                       </button>
-                    </>
+                    </div>
+                  )}
+
+                  {/* Direct editor for SELECTED STICKER */}
+                  {selectedAccessory && (
+                    <div className="space-y-1.5 pt-1 border-t border-[#F3EBE4]">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-bold text-[#2D2527]">
+                          Autocollant (glissez-le sur la photo)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={removeSelectedAccessory}
+                          className="px-2 py-1 rounded-lg bg-[#6D071A] text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 size={11} />
+                          <span>Supprimer</span>
+                        </button>
+                      </div>
+                      {ACCESSORY_TEXT_DEFAULTS[selectedAccessory.kind] && (
+                        <input
+                          type="text"
+                          value={
+                            selectedAccessory.customText ??
+                            ACCESSORY_TEXT_DEFAULTS[selectedAccessory.kind]?.text ??
+                            ""
+                          }
+                          onChange={(e) => updateSelectedAccessory({ customText: e.target.value })}
+                          placeholder="Modifier le texte de l'autocollant…"
+                          className="w-full min-h-[34px] px-2.5 rounded-lg border border-[#E5DBD1] bg-[#FFFDF8] text-xs font-semibold focus:outline-none focus:border-[#6D071A]"
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
