@@ -15,6 +15,161 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
 
+const FREE_TEXT_MODELS = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"] as const;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`TIMEOUT:${label}`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function isRetryableGeminiError(msg: string): boolean {
+  const m = msg.toLowerCase();
+  return (
+    m.includes("429") ||
+    m.includes("resource_exhausted") ||
+    m.includes("rate limit") ||
+    m.includes("quota") ||
+    m.includes("500") ||
+    m.includes("502") ||
+    m.includes("503") ||
+    m.includes("504") ||
+    m.includes("internal") ||
+    m.includes("unavailable") ||
+    m.includes("overloaded") ||
+    m.includes("timeout") ||
+    m.includes("deadline") ||
+    m.includes("fetch failed") ||
+    m.includes("econnreset") ||
+    m.includes("etimedout")
+  );
+}
+
+async function callFreeGeminiInteraction(params: {
+  input:
+    | string
+    | Array<
+        | { type: "image"; mime_type: string; data: string }
+        | { type: "text"; text: string }
+      >;
+  system_instruction: string;
+  schema: Record<string, unknown>;
+}) {
+  let lastErr: unknown = null;
+
+  for (const model of FREE_TEXT_MODELS) {
+    const maxAttempts = model === "gemini-3.5-flash-lite" ? 2 : 1;
+    const timeoutMs = model === "gemini-4-hydrogen" ? 25000 : 22000;
+    const generationConfig =
+      model === "gemini-4-hydrogen"
+        ? { thinking_level: "low" as const }
+        : { thinking_level: "minimal" as const };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await withTimeout(
+          ai.interactions.create({
+            model,
+            input: params.input,
+            system_instruction: params.system_instruction,
+            generation_config: generationConfig,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: params.schema,
+            },
+            store: false,
+          }),
+          timeoutMs,
+          model
+        );
+      } catch (err: unknown) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!isRetryableGeminiError(msg)) {
+          // Only stop immediately on genuine invalid-key / client-argument errors;
+          // if a specific model rejects a schema/multimodal feature with 400, still try the next model.
+          if (msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED")) {
+            throw err;
+          }
+          console.warn(`Modèle ${model} non compatible, passage au relais:`, msg.slice(0, 140));
+          break;
+        }
+        const isQuota =
+          msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Rate limit");
+        console.warn(
+          `Fallback modèle gratuit (${model}, essai ${attempt}/${maxAttempts}):`,
+          msg.slice(0, 140)
+        );
+        if (isQuota) {
+          // Immediately move to the next free model instead of waiting on an exhausted quota
+          break;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 900 * attempt));
+        }
+      }
+    }
+  }
+  throw lastErr;
+}
+
+const ALLOWED_BG_SCENES = new Set([
+  "nouvel_an",
+  "nuit_etoilee",
+  "noel",
+  "fete_doree",
+  "studio_blanc",
+  "lin_doux",
+  "bois_atelier",
+  "rose_poudre",
+  "printemps",
+  "hiver_neige",
+  "transparent",
+  "custom",
+]);
+
+function sanitizePhotoEdit(raw: unknown): {
+  action: "replace_background" | "remove_background";
+  scene: string;
+  customTopColor?: string;
+  customBottomColor?: string;
+  sparkles?: boolean;
+} | null {
+  if (!raw || typeof raw !== "object") return null;
+  const pe = raw as Record<string, unknown>;
+  const action =
+    pe.action === "remove_background" ? "remove_background" : "replace_background";
+  const scene =
+    typeof pe.scene === "string" && ALLOWED_BG_SCENES.has(pe.scene)
+      ? pe.scene
+      : action === "remove_background"
+      ? "transparent"
+      : "studio_blanc";
+  const hexRe = /^#[0-9a-fA-F]{6}$/;
+  return {
+    action,
+    scene,
+    ...(typeof pe.customTopColor === "string" && hexRe.test(pe.customTopColor.trim())
+      ? { customTopColor: pe.customTopColor.trim() }
+      : {}),
+    ...(typeof pe.customBottomColor === "string" && hexRe.test(pe.customBottomColor.trim())
+      ? { customBottomColor: pe.customBottomColor.trim() }
+      : {}),
+    ...(typeof pe.sparkles === "boolean" ? { sparkles: pe.sparkles } : {}),
+  };
+}
+
 const ALLOWED_FONT_SIZES = new Set(["normal", "grand", "tres-grand"]);
 const ALLOWED_FONT_FAMILIES = new Set(["poppins", "classique", "ronde", "dyslexie"]);
 const ALLOWED_FONT_WEIGHTS = new Set(["normal", "gras"]);
@@ -140,7 +295,63 @@ interface CreativeSpec {
   };
 }
 
-const SYSTEM_INSTRUCTION = `Tu es l'assistant bienveillant et ultra-créatif de Nathalie pour son application de broderie artisanale « Nath Point Brod » (atelier à Rossillon et boutique partenaire La Grande Louve à Belley).
+const GUIDE_APPLI_SYSTEM = `Tu es l'IA « Aide Appli » dédiée UNIQUEMENT au fonctionnement de l'application « Nath Point Brod » (broderie artisanale personnalisée de Nathalie à Rossillon et boutique partenaire La Grande Louve à Belley).
+
+RÈGLE STRICTE DE PÉRIMÈTRE :
+- Tu réponds UNIQUEMENT aux questions sur comment utiliser l'application Nath Point Brod (boutique, espace atelier, onglets, boutons, studio publications, sauvegardes, téléphone, réglages d'affichage).
+- Si Nathalie te demande autre chose qui ne concerne pas l'utilisation de l'application (par exemple retoucher une photo, changer un fond, créer un post, une vidéo, une musique ou discuter d'un sujet hors application), réponds-lui gentiment en 1 à 2 phrases : explique que tu es l'IA d'aide réservée aux questions sur l'application, et invite-la à cliquer sur l'onglet « ✨ IA Photo & Création » juste en haut pour ses photos et publications !
+- Réponds toujours en français simple, chaleureux, rassurant et sans jargon technique, avec des étapes courtes et numérotées.
+
+CONNAISSANCE COMPLÈTE DE L'APPLICATION NATH POINT BROD :
+1) ACCÈS ATELIER (discret, caché aux clientes) :
+   - 3 clics rapides sur le logo « Nath Point Brod » en haut de la boutique, OU le lien discret « Espace atelier » tout en bas de la page, OU l'adresse #atelier.
+   - Connexion avec l'email et le mot de passe de Nathalie.
+   - Pour installer sur téléphone (Android/iPhone) : une fois dans l'Atelier, cliquer sur « 📱 Appli » dans la barre d'en haut (raccourci direct + guide APK inclus).
+2) LES 6 ONGLETS DE L'ESPACE ATELIER :
+   - « ✂️ Créer » : « Nouvelle pièce » (assistant pas à pas en 6 étapes), « Pièce existante » (modèles), « Annonce rapide » (nom, catégorie, prix, photos).
+   - « 📸 Publier » : ajouter 1 à 4 photos, recadrer, puis « Publier maintenant ».
+   - « 🎀 Résa » : voir et gérer les réservations (retrait Rossillon ou La Grande Louve à Belley sous 7 jours), boutons « Remise faite ✓ » ou « Annuler / remettre en boutique ».
+   - « 💌 News » :
+     * « ✨ Studio Publications 2027 » : à l'ouverture, on choisit « Nouvelle publication » ou on reprend une publication déjà enregistrée automatiquement. Les modèles multi-photos (2 ou 3 photos) s'ouvrent vides pour placer ses propres photos.
+     * Onglet « Texte » du Studio : CHAQUE phrase sur la photo (signature Nath Point Brod, sur-titre du haut, titre principal, sous-titre, étiquette/prix, bouton du bas) a son propre champ pour la modifier OU son bouton ✕ pour la supprimer séparément sans cacher les autres !
+     * Onglet « Déco » du Studio : chaque autocollant/accessoire posé sur la photo peut être déplacé au doigt, redimensionné, pivoté, modifié (y compris son texte !) ou supprimé individuellement.
+     * Onglet « Médias » du Studio : ajouter ses photos, recadrer, gomme au doigt, et boutons « Fond IA » 100 % gratuits avec de vraies photos de décors studio.
+     * Newsletter en dessous : « Copier la newsletter », « Copier les adresses », « Télécharger (.html) ».
+   - « ☀️ Marchés » : dates de congés et prochains marchés artisanaux.
+   - « 📦 Stock » : chercher une pièce, modifier « ✎ », marquer « Vendu » (Marché, Magasin, Site), supprimer « ✕ ».
+3) CONFORT VISUEL (champ "changes") :
+   - Tu peux ajuster directement la taille du texte (fontSize), la police (fontFamily), le gras (fontWeight), le contraste (contrast), la taille des boutons (buttonSize), l'espacement (spacing) ou tout remettre par défaut (reset: true) si Nathalie te le demande.
+4) SÉCURITÉ :
+   - Tu ne peux jamais modifier le code, les calculs de prix, les horaires ou les données Firebase (réservé à Sam). Si elle demande un changement de fonctionnement, mets "refusedStructural": true.`;
+
+const GUIDE_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    reply: {
+      type: "string",
+      description: "Explication claire, simple et bienveillante en français uniquement sur l'application Nath Point Brod.",
+    },
+    refusedStructural: {
+      type: "boolean",
+      description: "true uniquement si la demande porte sur une modification de fonctionnement réservée à Sam.",
+    },
+    changes: {
+      type: "object",
+      properties: {
+        fontSize: { type: "string", enum: ["normal", "grand", "tres-grand"] },
+        fontFamily: { type: "string", enum: ["poppins", "classique", "ronde", "dyslexie"] },
+        fontWeight: { type: "string", enum: ["normal", "gras"] },
+        contrast: { type: "string", enum: ["normal", "fort"] },
+        buttonSize: { type: "string", enum: ["normal", "grand"] },
+        spacing: { type: "string", enum: ["normal", "aere"] },
+        reset: { type: "boolean" },
+      },
+    },
+  },
+  required: ["reply", "refusedStructural"],
+};
+
+const SYSTEM_INSTRUCTION = `Tu es l'IA « Photo & Création » bienveillante et ultra-créative de Nathalie pour son application de broderie artisanale « Nath Point Brod » (atelier à Rossillon et boutique partenaire La Grande Louve à Belley).
 Tu parles en français simple, chaleureux, rassurant et clair, sans jargon technique. Phrases courtes, étapes numérotées quand tu expliques comment faire.
 
 TES QUATRE SUPER-POUVOIRS (100 % GRATUITS) :
@@ -163,9 +374,12 @@ TES QUATRE SUPER-POUVOIRS (100 % GRATUITS) :
 Regarde attentivement les photos jointes pour adapter tes idées, textes, titres et couleurs à ce qu'on voit vraiment !
 Tu disposes de 4 modes dans "creative" :
 
-A) RETOUCHE PHOTO + TEXTE LIBRE SUR PHOTO ("creative.mode": "photo_edit") :
-Pour éclaircir, réchauffer, contraster, noir & blanc (saturation: 0), recadrer, tourner, retourner en miroir, flouter légèrement le fond autour de la broderie (softBackground: true), vignette, ajouter un cadre (creme, bordeaux, rose, jaune, pointille, polaroid), le logo (showLogo: true), une étiquette prix/promo (badgeText ex: "28 €", "Pièce unique"), OU écrire un texte directement sur la photo (overlayText, overlaySubtext, overlayPosition: "haut"|"centre"|"bas", overlayStyle: "bandeau"|"pilule"|"manuscrit") !
-Astuce : si Nathalie demande de gommer / effacer un petit objet gênant sur la photo, rappelle-lui qu'elle peut cliquer sur le bouton « 🪄 Gommer un détail » juste sous la photo pour l'estomper au doigt (et tu peux aussi activer softBackground: true pour adoucir l'arrière-plan !).
+A) RETOUCHE PHOTO + TEXTE LIBRE SUR PHOTO ("creative.mode": "photo_edit") ET CHANGEMENT RÉEL DU FOND ("photoEdit") :
+- Si Nathalie demande de retirer / enlever le fond ou remplacer le fond de sa photo par un vrai décor (ex: "enlève le fond et remplace par une nuit étoilée", "mets un fond de nouvelle année", "décor de Noël", "fond studio blanc", "fond bois", "fond rose", "retire le fond") :
+  Renseigne OBLIGATOIREMENT le champ racine "photoEdit" (et laisse "creative" vide si elle demande juste de changer le fond) :
+  * action : "remove_background" (juste retirer le fond) ou "replace_background" (mettre un nouveau décor)
+  * scene : "nuit_etoilee" (nuit étoilée, lune, ciel nocturne), "nouvel_an" (Nouvel An, feux d'artifice, fête), "fete_doree" (doré, champagne, paillettes), "noel" (Noël, sapin, chalet), "studio_blanc", "lin_doux", "bois_atelier", "rose_poudre", "printemps", "hiver_neige", "transparent", ou "custom" (avec customTopColor / customBottomColor en #RRGGBB et sparkles: true si étoilé/festif).
+- Pour éclaircir, réchauffer, contraster, noir & blanc (saturation: 0), recadrer, tourner, retourner en miroir, flouter légèrement le fond autour de la broderie (softBackground: true), vignette, ajouter un cadre (creme, bordeaux, rose, jaune, pointille, polaroid), le logo (showLogo: true), une étiquette prix/promo (badgeText ex: "28 €", "Pièce unique"), OU écrire un texte directement sur la photo (overlayText, overlaySubtext, overlayPosition: "haut"|"centre"|"bas", overlayStyle: "bandeau"|"pilule"|"manuscrit") : utilise "creative.mode": "photo_edit" !
 
 B) PUBLICATION RÉSEAUX SOCIAUX AUX COULEURS DE LA BOUTIQUE ("creative.mode": "post") :
 - format : "carre" (1080x1080), "portrait" (1080x1350 Instagram), "story" (1080x1920), "banniere" (1200x675 couverture Facebook).
@@ -340,6 +554,33 @@ const RESPONSE_SCHEMA = {
         },
       },
       required: ["mode"],
+    },
+    photoEdit: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["replace_background", "remove_background"] },
+        scene: {
+          type: "string",
+          enum: [
+            "nouvel_an",
+            "nuit_etoilee",
+            "noel",
+            "fete_doree",
+            "studio_blanc",
+            "lin_doux",
+            "bois_atelier",
+            "rose_poudre",
+            "printemps",
+            "hiver_neige",
+            "transparent",
+            "custom",
+          ],
+        },
+        customTopColor: { type: "string" },
+        customBottomColor: { type: "string" },
+        sparkles: { type: "boolean" },
+      },
+      required: ["action", "scene"],
     },
   },
   required: ["reply", "refusedStructural"],
@@ -551,7 +792,9 @@ async function startServer() {
         return;
       }
 
-      const { message, history, context, currentPrefs, images, currentCreative } = req.body ?? {};
+      const { message, history, context, currentPrefs, images, currentCreative, assistantMode } =
+        req.body ?? {};
+      const isGuideMode = assistantMode === "guide";
       if (typeof message !== "string" || !message.trim()) {
         res.status(400).json({ error: "Veuillez écrire une question ou une demande." });
         return;
@@ -570,22 +813,21 @@ async function startServer() {
             )
         : [];
 
-      const safeImages: Array<{ base64: string; mimeType: string; name?: string }> = Array.isArray(
-        images
-      )
-        ? images
-            .slice(0, 6)
-            .filter(
-              (img): img is { base64: string; mimeType: string; name?: string } =>
-                img &&
-                typeof img === "object" &&
-                typeof img.base64 === "string" &&
-                img.base64.length > 20 &&
-                img.base64.length < 3_500_000 &&
-                typeof img.mimeType === "string" &&
-                ["image/jpeg", "image/png", "image/webp"].includes(img.mimeType)
-            )
-        : [];
+      const safeImages: Array<{ base64: string; mimeType: string; name?: string }> =
+        !isGuideMode && Array.isArray(images)
+          ? images
+              .slice(0, 6)
+              .filter(
+                (img): img is { base64: string; mimeType: string; name?: string } =>
+                  img &&
+                  typeof img === "object" &&
+                  typeof img.base64 === "string" &&
+                  img.base64.length > 20 &&
+                  img.base64.length < 3_500_000 &&
+                  typeof img.mimeType === "string" &&
+                  ["image/jpeg", "image/png", "image/webp"].includes(img.mimeType)
+              )
+          : [];
 
       const contextLines: string[] = [];
       if (context && typeof context === "object") {
@@ -603,11 +845,11 @@ async function startServer() {
       if (currentPrefs && typeof currentPrefs === "object") {
         contextLines.push(`Réglages d'affichage actuels : ${JSON.stringify(currentPrefs)}`);
       }
-      if (safeImages.length > 0) {
+      if (!isGuideMode && safeImages.length > 0) {
         const names = safeImages.map((img, i) => img.name || `Photo ${i + 1}`).join(", ");
         contextLines.push(`Photos jointes (${safeImages.length}) : ${names}`);
       }
-      if (currentCreative && typeof currentCreative === "object") {
+      if (!isGuideMode && currentCreative && typeof currentCreative === "object") {
         contextLines.push(`Création en cours : ${JSON.stringify(currentCreative)}`);
       }
 
@@ -629,7 +871,7 @@ async function startServer() {
             | { type: "image"; mime_type: string; data: string }
             | { type: "text"; text: string }
           > =
-        safeImages.length > 0
+        !isGuideMode && safeImages.length > 0
           ? [
               ...safeImages.map((img) => ({
                 type: "image" as const,
@@ -640,19 +882,10 @@ async function startServer() {
             ]
           : promptText;
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const interaction = await callFreeGeminiInteraction({
         input: inputPayload,
-        system_instruction: SYSTEM_INSTRUCTION,
-        generation_config: {
-          thinking_level: "low",
-        },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: RESPONSE_SCHEMA,
-        },
-        store: false,
+        system_instruction: isGuideMode ? GUIDE_APPLI_SYSTEM : SYSTEM_INSTRUCTION,
+        schema: isGuideMode ? GUIDE_RESPONSE_SCHEMA : RESPONSE_SCHEMA,
       });
 
       const rawText = interaction.output_text?.trim();
@@ -666,6 +899,7 @@ async function startServer() {
         refusedStructural?: unknown;
         changes?: unknown;
         creative?: unknown;
+        photoEdit?: unknown;
       };
       try {
         parsed = JSON.parse(rawText);
@@ -675,13 +909,15 @@ async function startServer() {
           refusedStructural: false,
           changes: {},
           creative: null,
+          photoEdit: null,
         });
         return;
       }
 
       const refusedStructural = parsed.refusedStructural === true;
       const changes = refusedStructural ? {} : sanitizeChanges(parsed.changes);
-      const creative = refusedStructural ? null : sanitizeCreative(parsed.creative);
+      const creative = isGuideMode || refusedStructural ? null : sanitizeCreative(parsed.creative);
+      const photoEdit = isGuideMode || refusedStructural ? null : sanitizePhotoEdit(parsed.photoEdit);
       const reply =
         typeof parsed.reply === "string" && parsed.reply.trim()
           ? parsed.reply.trim()
@@ -692,12 +928,16 @@ async function startServer() {
         refusedStructural,
         changes,
         creative,
+        photoEdit,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Erreur serveur inattendue.";
       console.error("Erreur /api/assistant:", msg);
-      res.status(500).json({
-        error: "L'assistant n'a pas pu répondre pour le moment. Réessayez dans quelques secondes.",
+      const isQuota = msg.includes("429") || msg.includes("Rate limit") || msg.includes("RESOURCE_EXHAUSTED");
+      res.status(isQuota ? 429 : 500).json({
+        error: isQuota
+          ? "Le quota gratuit d'appels IA du jour est temporairement atteint. Utilisez les boutons « Fond IA » du Studio (illimités et gratuits) ou réessayez un peu plus tard."
+          : "L'assistant n'a pas pu répondre pour le moment. Réessayez dans quelques secondes.",
       });
     }
   });
@@ -786,10 +1026,29 @@ async function startServer() {
   ]);
 
   const CREATOR_AI_SYSTEM = `Tu es le directeur artistique IA ultra-moderne 2027 de « Nath Point Brod » (broderie artisanale personnalisée par Nathalie, atelier à Rossillon et boutique partenaire La Grande Louve à Belley, site nathpointbrod.fr).
-Ton rôle : aider Nathalie dans son Studio Publications (façon Instagram × Canva × TikTok) à créer ou moderniser en 1 clic une publication lumineuse, fraîche et actuelle (codes visuels 2027 : épuré, aérien, style créateur moderne type Sézane/Pinterest/Instagram 2027).
+Ton rôle : aider Nathalie dans son Studio Publications (façon Instagram × Canva × TikTok) à créer ou moderniser en 1 clic une publication lumineuse, fraîche et actuelle, ET aussi à retoucher le fond de sa photo elle-même grâce au moteur de détourage IA intégré dans l'appli !
 IMPORTANT COULEURS : privilégie les tons clairs, doux et lumineux de Nath Point Brod (creme, rose, jaune, peche, sapin, bleu). N'utilise "bordeaux" que si Nathalie le demande explicitement ou pour Noël !
 
-OBSERVE ATTENTIVEMENT LES PHOTOS JOINTES si elles sont présentes : identifie exactement l'objet brodé (trousse, sac, doudou, coussin, serviette, tablier, pochette, motifs, couleurs du fil/tissu) pour écrire un titre et une légende 100 % sur-mesure !
+RETOUCHE DU FOND DE LA PHOTO (TRÈS IMPORTANT) :
+Si Nathalie demande de retirer le fond, enlever l'arrière-plan, détourer sa photo, ou remplacer le fond de la photo elle-même par un décor (ex: "retire le fond et mets un fond de nouvelle année", "enlève le fond et remplace par une nuit étoilée", "mets un décor de Noël derrière mes oursons", "enlève le fond", "mets un fond bois / studio blanc / fête dorée / rose / printemps / hiver / couleur derrière l'objet") :
+- Renseigne OBLIGATOIREMENT l'objet "photoEdit" avec :
+  - action : "remove_background" (si elle veut juste retirer le fond / transparent) ou "replace_background" (si elle veut un nouveau décor derrière son sujet).
+  - scene : choisis le décor le plus fidèle parmi :
+    * "nuit_etoilee" (nuit étoilée, lune, ciel étoilé, nuit magique)
+    * "nouvel_an" (Nouvel An, réveillon, feux d'artifice, fête de fin d'année, bonne année)
+    * "fete_doree" (fête lumineuse, doré, champagne, anniversaire, mariage, paillettes or)
+    * "noel" (Noël, sapin, chalet, guirlandes)
+    * "studio_blanc" (studio photo blanc pur, épuré)
+    * "lin_doux" (lin naturel, tissu clair, beige doux)
+    * "bois_atelier" (table en bois, atelier artisanal, rustique)
+    * "rose_poudre" (rose doux, naissance, fête des mères, romantique)
+    * "printemps" (printemps, jardin, lumière verte douce, fleurs)
+    * "hiver_neige" (hiver, neige, flocons, bleu givré)
+    * "transparent" (retirer le fond uniquement)
+    * "custom" (si elle demande une couleur ou ambiance spécifique autre : renseigne customTopColor et customBottomColor en code hex #RRGGBB + sparkles: true si festif/étoilé)
+- Quand elle demande UNIQUEMENT une retouche de la photo (ex: "retire le fond et mets un fond de nouvelle année"), ne change PAS inutilement ses textes existants si elle ne le demande pas (tu peux juste adapter légèrement palette/titre si c'est encore vide ou générique).
+
+OBSERVE ATTENTIVEMENT LES PHOTOS JOINTES si elles sont présentes : identifie exactement l'objet brodé (trousse, sac, doudou, ourson, hibou, coussin, serviette, tablier, pochette, motifs, couleurs du fil/tissu) pour écrire un titre et une légende 100 % sur-mesure !
 
 RÈGLES DE STYLE 2027 :
 - "kicker" : 2 à 5 mots en majuscules chics (ex: "NOUVEAUTÉ 2027 · PIÈCE UNIQUE", "FÊTE DES MÈRES · 30 MAI 2027", "COULISSES DE L'ATELIER").
@@ -799,13 +1058,39 @@ RÈGLES DE STYLE 2027 :
 - "cta" : court appel à l'action (ex: "À réserver sur nathpointbrod.fr", "Voir en boutique").
 - "caption" : belle légende prête à copier pour Instagram / Facebook / TikTok (avec sauts de ligne propres et 5-7 hashtags ciblés #NathPointBrod #BroderiePersonnalisee #FaitMain #Rossillon #Belley + hashtags du thème).
 - "ideas" : 3 accroches alternatives courtes et modernes que Nathalie peut tester en 1 clic.
-- Ne modifie que les champs utiles si Nathalie demande un ajustement précis (ex: "change juste le texte" ou "mets en bordeaux").
 - Réponds en français simple, enthousiaste et bienveillant dans "reply" (1 à 2 phrases max).`;
 
   const CREATOR_AI_SCHEMA = {
     type: "object",
     properties: {
       reply: { type: "string" },
+      photoEdit: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["replace_background", "remove_background"] },
+          scene: {
+            type: "string",
+            enum: [
+              "nouvel_an",
+              "nuit_etoilee",
+              "noel",
+              "fete_doree",
+              "studio_blanc",
+              "lin_doux",
+              "bois_atelier",
+              "rose_poudre",
+              "printemps",
+              "hiver_neige",
+              "transparent",
+              "custom",
+            ],
+          },
+          customTopColor: { type: "string" },
+          customBottomColor: { type: "string" },
+          sparkles: { type: "boolean" },
+        },
+        required: ["action", "scene"],
+      },
       templateId: {
         type: "string",
         enum: [
@@ -923,17 +1208,10 @@ RÈGLES DE STYLE 2027 :
             ]
           : ctxLines;
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const interaction = await callFreeGeminiInteraction({
         input: inputPayload,
         system_instruction: CREATOR_AI_SYSTEM,
-        generation_config: { thinking_level: "low" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: CREATOR_AI_SCHEMA,
-        },
-        store: false,
+        schema: CREATOR_AI_SCHEMA,
       });
 
       const rawText = interaction.output_text?.trim();
@@ -977,17 +1255,22 @@ RÈGLES DE STYLE 2027 :
             .map((x) => x.trim().slice(0, 75))
         : [];
 
+      const photoEdit = sanitizePhotoEdit(parsed.photoEdit);
+
       const reply =
         typeof parsed.reply === "string" && parsed.reply.trim()
           ? parsed.reply.trim()
           : "Voilà une proposition 2027 aux couleurs de votre atelier !";
 
-      res.json({ reply, patch, ideas });
+      res.json({ reply, patch, ideas, photoEdit });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Erreur IA studio.";
       console.error("Erreur /api/creator-ai:", msg);
-      res.status(500).json({
-        error: "L'assistant créatif n'a pas pu répondre. Réessayez dans un instant.",
+      const isQuota = msg.includes("429") || msg.includes("Rate limit") || msg.includes("RESOURCE_EXHAUSTED");
+      res.status(isQuota ? 429 : 500).json({
+        error: isQuota
+          ? "Le quota gratuit d'appels IA du jour est atteint. Les boutons « Fond IA » de l'onglet Médias restent utilisables gratuitement sans limite !"
+          : "L'assistant créatif n'a pas pu répondre. Réessayez dans un instant.",
       });
     }
   });

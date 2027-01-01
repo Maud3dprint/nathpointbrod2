@@ -10,6 +10,7 @@ export type CreatorTextAnim =
   | "lumiere";
 
 export type CreatorAccessoryKind =
+  | "texte_libre"
   | "fil_coeur"
   | "etincelles"
   | "fleur_lin"
@@ -37,7 +38,20 @@ export interface CreatorAccessoryItem {
   rotation: number;
   tone: CreatorAccessoryTone;
   animated: boolean;
+  /** Optional custom wording for text-bearing stickers (FAIT MAIN, NOUVEAU, Coup de cœur, Texte libre) */
+  customText?: string;
+  /** Optional second line (for Tampon Fait main) */
+  customSubtext?: string;
 }
+
+export const ACCESSORY_TEXT_DEFAULTS: Partial<
+  Record<CreatorAccessoryKind, { text: string; subtext?: string }>
+> = {
+  texte_libre: { text: "Votre phrase ici" },
+  fait_main: { text: "FAIT MAIN", subtext: "Atelier · France" },
+  ruban_nouveau: { text: "NOUVEAU" },
+  coeur_bulle: { text: "Coup de cœur" },
+};
 
 export const CREATOR_TEXT_ANIMS: Array<{
   id: CreatorTextAnim;
@@ -71,6 +85,7 @@ export const CREATOR_ACCESSORY_CATALOG: Array<{
   defaultTone: CreatorAccessoryTone;
   defaultScale: number;
 }> = [
+  { kind: "texte_libre", label: "Texte libre", defaultTone: "creme", defaultScale: 1.05 },
   { kind: "etincelles", label: "Étincelles", defaultTone: "or", defaultScale: 1.0 },
   { kind: "fil_coeur", label: "Cœur brodé", defaultTone: "rose", defaultScale: 1.0 },
   { kind: "noeud_ruban", label: "Nœud ruban", defaultTone: "rose", defaultScale: 1.05 },
@@ -262,7 +277,9 @@ export function drawAccessoryVector(
   tone: CreatorAccessoryTone,
   unit: number,
   tSec: number,
-  animated: boolean
+  animated: boolean,
+  customText?: string,
+  customSubtext?: string
 ) {
   const c = getToneColors(tone);
   const pulse = animated ? 1 + Math.sin(tSec * 3.8) * 0.06 : 1;
@@ -273,7 +290,33 @@ export function drawAccessoryVector(
   ctx.shadowBlur = unit * 0.16;
   ctx.shadowOffsetY = unit * 0.05;
 
-  if (kind === "etincelles") {
+  if (kind === "texte_libre") {
+    ctx.scale(pulse, pulse);
+    const labelTxt = (customText ?? "Votre phrase ici").trim() || "Texte";
+    ctx.font = `600 ${Math.round(unit * 0.24)}px "Plus Jakarta Sans", sans-serif`;
+    const tw = ctx.measureText(labelTxt).width;
+    const w = Math.max(unit * 1.4, tw + unit * 0.62);
+    const h = unit * 0.62;
+    drawRoundPill(ctx, -w / 2, -h / 2, w, h, h / 2);
+    ctx.fillStyle =
+      tone === "charbon"
+        ? "rgba(45, 37, 39, 0.92)"
+        : tone === "rose"
+        ? "rgba(255, 227, 236, 0.95)"
+        : tone === "or"
+        ? "rgba(253, 243, 199, 0.95)"
+        : "rgba(255, 253, 248, 0.95)";
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.strokeStyle = tone === "charbon" ? "rgba(255,253,248,0.22)" : "rgba(45,37,39,0.12)";
+    ctx.lineWidth = Math.max(1.2, unit * 0.024);
+    ctx.stroke();
+
+    ctx.fillStyle = c.ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(labelTxt, 0, 1);
+  } else if (kind === "etincelles") {
     const twinkle1 = animated ? 0.78 + 0.28 * Math.sin(tSec * 4.5) : 1;
     const twinkle2 = animated ? 0.72 + 0.32 * Math.cos(tSec * 4.5 + 1.2) : 1;
     const twinkle3 = animated ? 0.75 + 0.3 * Math.sin(tSec * 4.5 + 2.4) : 1;
@@ -387,14 +430,18 @@ export function drawAccessoryVector(
     ctx.setLineDash([]);
     ctx.restore();
 
+    const stampMain = (customText ?? "FAIT MAIN").trim();
+    const stampSub = (customSubtext ?? "Atelier · France").trim();
     ctx.fillStyle = c.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = `700 ${Math.round(unit * 0.2)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText("FAIT MAIN", 0, -unit * 0.08);
-    ctx.font = `600 ${Math.round(unit * 0.13)}px Fraunces, Georgia, serif`;
-    ctx.globalAlpha = 0.78;
-    ctx.fillText("Atelier · France", 0, unit * 0.16);
+    ctx.fillText(stampMain, 0, stampSub ? -unit * 0.08 : 0, r * 1.48);
+    if (stampSub) {
+      ctx.font = `600 ${Math.round(unit * 0.13)}px Fraunces, Georgia, serif`;
+      ctx.globalAlpha = 0.78;
+      ctx.fillText(stampSub, 0, unit * 0.16, r * 1.42);
+    }
   } else if (kind === "ruban_nouveau") {
     ctx.scale(pulse, pulse);
     ctx.rotate(sway * 0.8);
@@ -419,7 +466,7 @@ export function drawAccessoryVector(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = `700 ${Math.round(unit * 0.19)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText("NOUVEAU", 0, 1);
+    ctx.fillText((customText ?? "NOUVEAU").trim(), 0, 1, rInner * 1.65);
   } else if (kind === "aiguille_fil") {
     ctx.rotate(sway * 0.6);
     // Graceful curving embroidery thread
@@ -550,9 +597,12 @@ export function drawAccessoryVector(
       ctx.fill();
     });
   } else {
-    // "coeur_bulle": Frosted boutique tag "♥ Coup de cœur"
+    // "coeur_bulle": Frosted boutique tag (default "♥ Coup de cœur", fully editable!)
     ctx.scale(pulse, pulse);
-    const w = unit * 1.92;
+    const pillText = (customText ?? "Coup de cœur").trim() || "Coup de cœur";
+    ctx.font = `600 ${Math.round(unit * 0.21)}px "Plus Jakarta Sans", sans-serif`;
+    const tw = ctx.measureText(pillText).width;
+    const w = Math.max(unit * 1.72, tw + unit * 0.76);
     const h = unit * 0.62;
     drawRoundPill(ctx, -w / 2, -h / 2, w, h, h / 2);
     ctx.fillStyle =
@@ -565,7 +615,7 @@ export function drawAccessoryVector(
 
     // Small rose heart inside pill
     ctx.save();
-    ctx.translate(-w * 0.34, -unit * 0.09);
+    ctx.translate(-w / 2 + unit * 0.3, -unit * 0.09);
     drawHeartPath(ctx, unit * 0.16);
     ctx.fillStyle = tone === "or" ? "#EBC84B" : "#E882A2";
     ctx.fill();
@@ -574,8 +624,7 @@ export function drawAccessoryVector(
     ctx.fillStyle = c.ink;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.font = `600 ${Math.round(unit * 0.21)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText("Coup de cœur", -w * 0.2, 1);
+    ctx.fillText(pillText, -w / 2 + unit * 0.56, 1);
   }
 
   ctx.restore();
@@ -601,7 +650,16 @@ export function drawCreatorAccessories(
     ctx.translate(cx, cy);
     ctx.rotate((item.rotation * Math.PI) / 180);
 
-    drawAccessoryVector(ctx, item.kind, item.tone, unit, animTimeSec, item.animated && animTimeSec > 0);
+    drawAccessoryVector(
+      ctx,
+      item.kind,
+      item.tone,
+      unit,
+      animTimeSec,
+      item.animated && animTimeSec > 0,
+      item.customText,
+      item.customSubtext
+    );
 
     // Subtle editor selection indicator (NEVER shown during PNG/video export since selectedId is omitted)
     if (selectedId && item.id === selectedId) {

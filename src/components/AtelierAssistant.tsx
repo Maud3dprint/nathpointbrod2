@@ -23,7 +23,12 @@ import {
   History,
   MessageSquarePlus,
 } from "lucide-react";
-import { apiUrl } from "../utils/apiBase";
+import { fetchAiWithRetry } from "../utils/apiBase";
+import {
+  PhotoBgCustomOptions,
+  PhotoBgSceneId,
+  replacePhotoBackgroundFree,
+} from "../utils/freePhotoBgEngine";
 import {
   SavedConversation,
   SavedChatMessage,
@@ -115,19 +120,20 @@ interface AtelierAssistantProps {
   onToast?: (msg: string) => void;
 }
 
-const SUGGESTIONS_ATELIER = [
-  "Crée une vidéo Reel avec musique Pop",
-  "Fais une publication rose avec mes photos",
-  "Crée une musique Lo-fi cosy",
-  "Donne-moi 3 idées de posts cette semaine",
-  "Agrandis un peu le texte",
+const SUGGESTIONS_GUIDE = [
+  "Comment publier une nouvelle création ?",
+  "Comment modifier ou supprimer un texte sur une photo ?",
+  "Comment installer l'appli sur mon téléphone ?",
+  "Comment gérer une réservation cliente ?",
+  "Agrandis un peu le texte de l'appli",
 ];
 
-const SUGGESTIONS_CONNEXION = [
-  "Comment me connecter à l'atelier ?",
-  "Crée une publication aux couleurs de la boutique",
-  "Crée une petite musique douce",
-  "Agrandis le texte s'il te plaît",
+const SUGGESTIONS_STUDIO = [
+  "Enlève le fond de ma photo et mets une nuit étoilée",
+  "Mets un fond bois atelier sur ma photo",
+  "Fais une publication rose avec mes photos",
+  "Crée une vidéo Reel avec musique Pop",
+  "Donne-moi 3 idées de posts cette semaine",
 ];
 
 interface SpeechRecognitionLike {
@@ -156,10 +162,12 @@ export default function AtelierAssistant({
   onToast,
 }: AtelierAssistantProps) {
   const [ouvert, setOuvert] = useState(false);
+  const [assistantMode, setAssistantMode] = useState<"guide" | "studio">("guide");
   const [vue, setVue] = useState<"chat" | "stock" | "musique">("chat");
   const [saisie, setSaisie] = useState("");
   const [chargement, setChargement] = useState(false);
   const [progressVideo, setProgressVideo] = useState<number | null>(null);
+  const [progressLabel, setProgressLabel] = useState<string>("");
   const [enEcoute, setEnEcoute] = useState(false);
 
   const [stockPhotos, setStockPhotos] = useState<StockPhoto[]>([]);
@@ -176,10 +184,16 @@ export default function AtelierAssistant({
   } | null>(null);
   const [gommeSource, setGommeSource] = useState<{ src: string; name: string } | null>(null);
 
-  const WELCOME_MSG: ChatMessage = {
-    id: "bienvenue",
+  const WELCOME_GUIDE: ChatMessage = {
+    id: "bienvenue-guide",
     role: "assistant",
-    text: "Bonjour Nathalie ☺ Je suis votre assistant atelier 100 % gratuit !\n\nJe peux :\n• Répondre à vos questions sur l'appli et ajuster l'affichage (texte, écriture, boutons)\n• Retoucher vos photos, écrire un texte dessus et gommer un détail au doigt\n• Créer vos publications et vidéos avec de vraies musiques ou vos propres MP3\n• Garder toutes vos discussions en mémoire comme dans Gemini ☺",
+    text: "Bonjour Nathalie ☺ Je suis l'IA « Aide Appli ».\n\nJe réponds uniquement à vos questions sur le fonctionnement de l'application Nath Point Brod (créer une pièce, gérer les réservations, utiliser le Studio, installer sur téléphone ou agrandir le texte).\n\nPour retoucher une photo ou créer un visuel, cliquez sur « ✨ IA Photo & Création » juste au-dessus !",
+  };
+
+  const WELCOME_STUDIO: ChatMessage = {
+    id: "bienvenue-studio",
+    role: "assistant",
+    text: "Bonjour Nathalie ☺ Je suis l'IA « Photo & Création » (100 % gratuite).\n\nJe peux :\n• Enlever et remplacer le fond de vos photos par de vrais décors studio\n• Créer vos publications, vidéos Reels et musiques\n• Vous proposer des idées de textes et de créations ☺",
   };
 
   const [conversationId, setConversationId] = useState<string>(
@@ -187,7 +201,12 @@ export default function AtelierAssistant({
   );
   const [conversations, setConversations] = useState<SavedConversation[]>([]);
   const [showHistorique, setShowHistorique] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
+  const [guideMessages, setGuideMessages] = useState<ChatMessage[]>([WELCOME_GUIDE]);
+  const [studioMessages, setStudioMessages] = useState<ChatMessage[]>([WELCOME_STUDIO]);
+
+  const messages = assistantMode === "guide" ? guideMessages : studioMessages;
+  const setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>> =
+    assistantMode === "guide" ? setGuideMessages : setStudioMessages;
 
   const filRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -200,7 +219,7 @@ export default function AtelierAssistant({
 
   const vocalDispo = Boolean(getSpeechRecognitionCtor());
   const customActif = hasCustomAppearancePrefs(prefs);
-  const suggestions = context.connectee ? SUGGESTIONS_ATELIER : SUGGESTIONS_CONNEXION;
+  const suggestions = assistantMode === "guide" ? SUGGESTIONS_GUIDE : SUGGESTIONS_STUDIO;
 
   useEffect(() => {
     listStockPhotos().then(setStockPhotos);
@@ -208,13 +227,13 @@ export default function AtelierAssistant({
     listConversations().then(setConversations);
   }, []);
 
-  // Auto-save active conversation to IndexedDB (Gemini-style persistent history)
+  // Auto-save active studio conversation to IndexedDB (Gemini-style persistent history)
   useEffect(() => {
-    const realMsgs = messages.filter((m) => m.id !== "bienvenue");
+    const realMsgs = studioMessages.filter((m) => !m.id.startsWith("bienvenue"));
     if (realMsgs.length === 0) return;
 
     const firstUser = realMsgs.find((m) => m.role === "user");
-    const title = (firstUser?.text || realMsgs[0].text || "Discussion atelier")
+    const title = (firstUser?.text || realMsgs[0].text || "Discussion création")
       .trim()
       .slice(0, 56);
 
@@ -244,24 +263,32 @@ export default function AtelierAssistant({
       });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages, conversationId]);
+  }, [studioMessages, conversationId]);
 
   const demarrerNouvelleDiscussion = () => {
     stopPreviewAudio();
+    if (assistantMode === "guide") {
+      setGuideMessages([WELCOME_GUIDE]);
+      setShowHistorique(false);
+      setVue("chat");
+      onToast?.("Nouvelle question prête ☺");
+      return;
+    }
     setConversationId("conv-" + Date.now());
-    setMessages([WELCOME_MSG]);
+    setStudioMessages([WELCOME_STUDIO]);
     setPhotosJointes([]);
     setCreationEnCours(null);
     setShowHistorique(false);
     setVue("chat");
-    onToast?.("Nouvelle discussion prête ☺");
+    onToast?.("Nouvelle discussion création prête ☺");
   };
 
   const ouvrirDiscussion = (conv: SavedConversation) => {
     stopPreviewAudio();
+    setAssistantMode("studio");
     setConversationId(conv.id);
-    setMessages([
-      WELCOME_MSG,
+    setStudioMessages([
+      WELCOME_STUDIO,
       ...conv.messages.map((m) => ({
         ...m,
       })),
@@ -277,7 +304,7 @@ export default function AtelierAssistant({
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (id === conversationId) {
       setConversationId("conv-" + Date.now());
-      setMessages([WELCOME_MSG]);
+      setStudioMessages([WELCOME_STUDIO]);
     }
     onToast?.("Discussion supprimée");
   };
@@ -583,8 +610,12 @@ export default function AtelierAssistant({
     if (!texte || chargement) return;
     stopPreviewAudio();
 
+    const activeMode = assistantMode;
+    const setTargetMessages = activeMode === "guide" ? setGuideMessages : setStudioMessages;
     const photosPourCeTour =
-      photosJointes.length > 0
+      activeMode === "guide"
+        ? []
+        : photosJointes.length > 0
         ? photosJointes
         : creationEnCours?.photos && creationEnCours.photos.length > 0
         ? creationEnCours.photos
@@ -594,41 +625,46 @@ export default function AtelierAssistant({
       id: "u-" + Date.now(),
       role: "user",
       text: texte,
-      attachedPhotos: photosJointes.length > 0 ? [...photosJointes] : undefined,
+      attachedPhotos:
+        activeMode === "studio" && photosJointes.length > 0 ? [...photosJointes] : undefined,
     };
 
     const historique = [...messages, userMsg]
-      .filter((m) => m.id !== "bienvenue")
+      .filter((m) => !m.id.startsWith("bienvenue"))
       .slice(-8)
       .map((m) => ({ role: m.role, text: m.text }));
 
-    setMessages((prev) => [...prev, userMsg]);
+    setTargetMessages((prev) => [...prev, userMsg]);
     setSaisie("");
-    setPhotosJointes([]);
+    if (activeMode === "studio") setPhotosJointes([]);
     setChargement(true);
     setProgressVideo(null);
+    setProgressLabel("");
 
     try {
       const aiImages: Array<{ base64: string; mimeType: string; name: string }> = [];
-      for (const ph of photosPourCeTour.slice(0, 6)) {
-        try {
-          const thumb = await makeAiThumbnailBase64(ph.dataUrl, 540);
-          aiImages.push({ base64: thumb.base64, mimeType: thumb.mimeType, name: ph.name });
-        } catch {
-          // skip
+      if (activeMode === "studio") {
+        for (const ph of photosPourCeTour.slice(0, 6)) {
+          try {
+            const thumb = await makeAiThumbnailBase64(ph.dataUrl, 480);
+            aiImages.push({ base64: thumb.base64, mimeType: thumb.mimeType, name: ph.name });
+          } catch {
+            // skip
+          }
         }
       }
 
-      const resp = await fetch(apiUrl("/api/assistant"), {
+      const resp = await fetchAiWithRetry("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          assistantMode: activeMode,
           message: texte,
           history: historique.slice(0, -1),
           context,
           currentPrefs: prefs,
           images: aiImages,
-          currentCreative: creationEnCours?.spec ?? null,
+          currentCreative: activeMode === "studio" ? creationEnCours?.spec ?? null : null,
         }),
       });
 
@@ -656,8 +692,57 @@ export default function AtelierAssistant({
       let renderedVideo: ChatMessage["renderedVideo"];
       let renderedMusic: ChatMessage["renderedMusic"];
 
+      // If AI requested real background removal/replacement on attached photo -> execute FREE neural cutout + real photo scene!
+      if (activeMode === "studio" && data.photoEdit && !data.refusedStructural && photosPourCeTour.length > 0) {
+        try {
+          setProgressVideo(10);
+          setProgressLabel("Détourage haute précision de votre création…");
+          const sceneId = (data.photoEdit.scene || "studio_blanc") as PhotoBgSceneId;
+          const customOpts: PhotoBgCustomOptions | undefined =
+            sceneId === "custom"
+              ? {
+                  topColor: data.photoEdit.customTopColor,
+                  bottomColor: data.photoEdit.customBottomColor,
+                  sparkles: Boolean(data.photoEdit.sparkles),
+                }
+              : undefined;
+          renderedImageUrl = await replacePhotoBackgroundFree(
+            photosPourCeTour[0].dataUrl,
+            sceneId,
+            customOpts,
+            (pct, lbl) => {
+              setProgressVideo(pct);
+              setProgressLabel(lbl);
+            }
+          );
+          const savedItem: StockPhoto = {
+            id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: `Retouche ${sceneId}`,
+            dataUrl: renderedImageUrl,
+            createdAt: Date.now(),
+            width: 1080,
+            height: 1080,
+          };
+          await saveStockPhoto(savedItem);
+          setStockPhotos((prev) => [savedItem, ...prev]);
+          onToast?.("Fond de la photo remplacé et enregistré dans votre stock ✓");
+        } catch (bgErr: unknown) {
+          const msgBg =
+            bgErr instanceof Error
+              ? bgErr.message
+              : "Impossible de modifier le fond de cette photo.";
+          onToast?.(msgBg);
+          data.reply = msgBg;
+        } finally {
+          setProgressVideo(null);
+          setProgressLabel("");
+        }
+      }
+
       const creativeSpec: StudioCreativeSpec | undefined =
-        data.creative && !data.refusedStructural ? data.creative : undefined;
+        activeMode === "studio" && !renderedImageUrl && data.creative && !data.refusedStructural
+          ? data.creative
+          : undefined;
 
       if (creativeSpec) {
         const srcs = photosPourCeTour.map((p) => p.dataUrl);
@@ -732,13 +817,13 @@ export default function AtelierAssistant({
         creativeSpec,
         caption: creativeSpec?.caption,
       };
-      setMessages((prev) => [...prev, aiMsg]);
+      setTargetMessages((prev) => [...prev, aiMsg]);
     } catch (err: unknown) {
       const messageErreur =
         err instanceof Error
           ? err.message
           : "Impossible de joindre l'assistant pour l'instant.";
-      setMessages((prev) => [
+      setTargetMessages((prev) => [
         ...prev,
         {
           id: "err-" + Date.now(),
@@ -749,6 +834,7 @@ export default function AtelierAssistant({
     } finally {
       setChargement(false);
       setProgressVideo(null);
+      setProgressLabel("");
     }
   };
 
@@ -830,9 +916,15 @@ export default function AtelierAssistant({
                   <Sparkles size={20} />
                 </div>
                 <div>
-                  <div className="assistant-titre">Aide & Studio Atelier ☺</div>
+                  <div className="assistant-titre">
+                    {assistantMode === "guide"
+                      ? "❓ IA Aide Appli"
+                      : "✨ IA Photo & Création"}
+                  </div>
                   <div className="assistant-soustitre">
-                    Questions, photos, vidéos, 14 musiques & confort
+                    {assistantMode === "guide"
+                      ? "Questions uniquement sur le fonctionnement de l'appli"
+                      : "Retouche fond photo, publications, vidéos & musiques"}
                   </div>
                 </div>
               </div>
@@ -849,42 +941,81 @@ export default function AtelierAssistant({
               </button>
             </div>
 
-            <div className="assistant-tabs">
+            {/* 2 DISTINCT AIs SWITCHER */}
+            <div className="grid grid-cols-2 gap-1.5 px-3 py-2 bg-[#FAF5F0] border-b border-[#EFE3DA]">
               <button
                 type="button"
-                className={"assistant-tab" + (vue === "chat" ? " actif" : "")}
                 onClick={() => {
                   stopPreviewAudio();
+                  setAssistantMode("guide");
+                  setVue("chat");
+                  setShowHistorique(false);
+                }}
+                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  assistantMode === "guide"
+                    ? "bg-[#6D071A] text-white shadow-sm"
+                    : "bg-white text-[#5E5257] border border-[#E6D9CE]"
+                }`}
+              >
+                <span>❓</span>
+                <span>IA Aide Appli</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopPreviewAudio();
+                  setAssistantMode("studio");
                   setVue("chat");
                 }}
+                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  assistantMode === "studio"
+                    ? "bg-[#6D071A] text-white shadow-sm"
+                    : "bg-white text-[#5E5257] border border-[#E6D9CE]"
+                }`}
               >
-                <MessageCircle size={14} />
-                <span>Discussion</span>
-                {photosJointes.length > 0 && (
-                  <span className="assistant-tab-badge">{photosJointes.length}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={"assistant-tab" + (vue === "stock" ? " actif" : "")}
-                onClick={() => {
-                  stopPreviewAudio();
-                  setVue("stock");
-                }}
-              >
-                <FolderHeart size={14} />
-                <span>Photos ({stockPhotos.length})</span>
-              </button>
-              <button
-                type="button"
-                className={"assistant-tab" + (vue === "musique" ? " actif" : "")}
-                onClick={() => setVue("musique")}
-              >
-                <Music size={14} />
-                <span>Musiques</span>
-                {musiqueChoisie.kind !== "auto" && <span className="assistant-tab-badge">✓</span>}
+                <Sparkles size={13} />
+                <span>IA Photo &amp; Création</span>
               </button>
             </div>
+
+            {assistantMode === "studio" && (
+              <div className="assistant-tabs">
+                <button
+                  type="button"
+                  className={"assistant-tab" + (vue === "chat" ? " actif" : "")}
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setVue("chat");
+                  }}
+                >
+                  <MessageCircle size={14} />
+                  <span>Discussion</span>
+                  {photosJointes.length > 0 && (
+                    <span className="assistant-tab-badge">{photosJointes.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={"assistant-tab" + (vue === "stock" ? " actif" : "")}
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setVue("stock");
+                  }}
+                >
+                  <FolderHeart size={14} />
+                  <span>Photos ({stockPhotos.length})</span>
+                </button>
+                <button
+                  type="button"
+                  className={"assistant-tab" + (vue === "musique" ? " actif" : "")}
+                  onClick={() => setVue("musique")}
+                >
+                  <Music size={14} />
+                  <span>Musiques</span>
+                  {musiqueChoisie.kind !== "auto" && <span className="assistant-tab-badge">✓</span>}
+                </button>
+              </div>
+            )}
 
             {customActif && vue === "chat" && (
               <div className="assistant-barre-prefs">
@@ -900,7 +1031,7 @@ export default function AtelierAssistant({
               </div>
             )}
 
-            {musiqueChoisie.kind !== "auto" && vue === "chat" && (
+            {assistantMode === "studio" && musiqueChoisie.kind !== "auto" && vue === "chat" && (
               <div className="assistant-barre-musique">
                 <span>🎵 Musique sélectionnée : <strong>{labelMusiqueActive}</strong></span>
                 <button
@@ -916,28 +1047,29 @@ export default function AtelierAssistant({
             {/* ==================== VUE DISCUSSION ==================== */}
             {vue === "chat" && (
               <>
-                {/* Gemini-style bar: Nouvelle discussion + Historique des discussions */}
                 <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#FAF5F0] border-b border-[#EFE3DA]">
                   <button
                     type="button"
                     onClick={demarrerNouvelleDiscussion}
-                    className="min-h-[36px] px-3 rounded-xl bg-[#6D071A] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#570515] transition cursor-pointer"
+                    className="min-h-[34px] px-3 rounded-xl bg-white border border-[#E5D7CE] text-[#6D071A] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#FFF5F7] transition cursor-pointer"
                   >
                     <MessageSquarePlus size={14} />
-                    <span>Nouvelle discussion</span>
+                    <span>{assistantMode === "guide" ? "Effacer le fil" : "Nouvelle discussion"}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowHistorique((v) => !v)}
-                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                      showHistorique
-                        ? "bg-[#FFEFF4] border-[#6D071A] text-[#6D071A]"
-                        : "bg-white border-[#E5D7CE] text-[#5E5257]"
-                    }`}
-                  >
-                    <History size={14} />
-                    <span>Historique ({conversations.length})</span>
-                  </button>
+                  {assistantMode === "studio" && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHistorique((v) => !v)}
+                      className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                        showHistorique
+                          ? "bg-[#FFEFF4] border-[#6D071A] text-[#6D071A]"
+                          : "bg-white border-[#E5D7CE] text-[#5E5257]"
+                      }`}
+                    >
+                      <History size={14} />
+                      <span>Historique ({conversations.length})</span>
+                    </button>
+                  )}
                 </div>
 
                 {showHistorique ? (
@@ -1212,7 +1344,9 @@ export default function AtelierAssistant({
                       <div className="assistant-bulle">
                         {progressVideo !== null ? (
                           <div>
-                            <div>Création de votre vidéo avec musique… {progressVideo} %</div>
+                            <div>
+                              {progressLabel || "Traitement en cours…"} {progressVideo} %
+                            </div>
                             <div className="assistant-progress-bar">
                               <div
                                 className="assistant-progress-fill"
@@ -1244,7 +1378,7 @@ export default function AtelierAssistant({
                   </div>
                 )}
 
-                {photosJointes.length > 0 && (
+                {assistantMode === "studio" && photosJointes.length > 0 && (
                   <div className="assistant-selection-barre">
                     <div className="assistant-selection-thumbs">
                       {photosJointes.map((ph) => (
@@ -1288,21 +1422,23 @@ export default function AtelierAssistant({
                     envoyer();
                   }}
                 >
-                  <button
-                    type="button"
-                    className="assistant-btn-icone"
-                    onClick={() => {
-                      if (stockPhotos.length > 0 || boutiquePhotos.length > 0) {
-                        setVue("stock");
-                      } else {
-                        fileInputChatRef.current?.click();
-                      }
-                    }}
-                    title="Choisir ou charger des photos"
-                    aria-label="Choisir ou charger des photos"
-                  >
-                    <ImageIcon size={18} />
-                  </button>
+                  {assistantMode === "studio" && (
+                    <button
+                      type="button"
+                      className="assistant-btn-icone"
+                      onClick={() => {
+                        if (stockPhotos.length > 0 || boutiquePhotos.length > 0) {
+                          setVue("stock");
+                        } else {
+                          fileInputChatRef.current?.click();
+                        }
+                      }}
+                      title="Choisir ou charger des photos"
+                      aria-label="Choisir ou charger des photos"
+                    >
+                      <ImageIcon size={18} />
+                    </button>
+                  )}
                   {vocalDispo && (
                     <button
                       type="button"
@@ -1321,9 +1457,11 @@ export default function AtelierAssistant({
                     placeholder={
                       enEcoute
                         ? "Je vous écoute…"
+                        : assistantMode === "guide"
+                        ? "Posez une question sur l'application…"
                         : photosJointes.length > 0
-                        ? "Photo, post, vidéo ou musique : demandez !"
-                        : "Question, post, vidéo, musique, idée…"
+                        ? "Changer le fond, créer un post, une vidéo…"
+                        : "Retouche photo, post, vidéo, musique…"
                     }
                     value={saisie}
                     onChange={(e) => setSaisie(e.target.value)}

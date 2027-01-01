@@ -25,6 +25,10 @@ import {
   Undo2,
   Upload,
   Wand2,
+  FolderOpen,
+  Clock,
+  X,
+  Scissors,
 } from "lucide-react";
 import {
   CREATOR_FILTERS,
@@ -45,6 +49,7 @@ import {
   getTemplateSlotCount,
 } from "../utils/creatorTemplates2027";
 import {
+  ACCESSORY_TEXT_DEFAULTS,
   CREATOR_ACCESSORY_CATALOG,
   CREATOR_ACCESSORY_TONES,
   CREATOR_TEXT_ANIMS,
@@ -88,7 +93,19 @@ import {
   MUSIC_MOOD_LABELS,
   getBuiltinMusicUrl,
 } from "../utils/studioVideoMusic";
-import { apiUrl } from "../utils/apiBase";
+import { fetchAiWithRetry } from "../utils/apiBase";
+import {
+  SavedPublicationDraft,
+  deletePublicationDraft,
+  listPublicationDrafts,
+  savePublicationDraft,
+} from "../utils/publicationDraftsVault";
+import {
+  PHOTO_BG_SCENES,
+  PhotoBgCustomOptions,
+  PhotoBgSceneId,
+  replacePhotoBackgroundFree,
+} from "../utils/freePhotoBgEngine";
 import PhotoEraserModal from "./PhotoEraserModal";
 
 export interface BoutiqueArticleLite {
@@ -236,6 +253,13 @@ export default function PublicationCreatorStudio({
   marchesAVenir = [],
   onToast,
 }: PublicationCreatorStudioProps) {
+  const [studioView, setStudioView] = useState<"home" | "editor">("home");
+  const [drafts, setDrafts] = useState<SavedPublicationDraft[]>([]);
+  const [draftsLoaded, setDraftsLoaded] = useState(false);
+  const [currentDraftId, setCurrentDraftId] = useState<string>(() => `pub_${Date.now()}`);
+  const [currentDraftCreatedAt, setCurrentDraftCreatedAt] = useState<number>(() => Date.now());
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+
   const [mode, setMode] = useState<StudioMode>("photo");
   const [tab, setTab] = useState<SimpleTab>("style");
   const [mediaSourceTab, setMediaSourceTab] = useState<"stock" | "boutique">("boutique");
@@ -298,11 +322,13 @@ export default function PublicationCreatorStudio({
   const musicPreviewRef = useRef<HTMLAudioElement | null>(null);
   const [musicPreviewId, setMusicPreviewId] = useState<string | null>(null);
 
-  // AI Studio Assistant state
+  // AI Studio Assistant + Free Photo Background Retouch state
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [aiIdeas, setAiIdeas] = useState<string[]>([]);
+  const [bgProgress, setBgProgress] = useState<{ pct: number; label: string } | null>(null);
+  const originalSlotPhotosRef = useRef<Record<number, string>>({});
 
   // Export state
   const [exporting, setExporting] = useState(false);
@@ -340,44 +366,164 @@ export default function PublicationCreatorStudio({
     });
   };
 
-  // Load local photo & music vaults
+  // Load local photo, music & saved publication draft vaults
   useEffect(() => {
     listStockPhotos().then(setStockPhotos);
     listStockMusic().then(setStockMusic);
+    listPublicationDrafts().then((items) => {
+      setDrafts(items);
+      setDraftsLoaded(true);
+    });
   }, []);
 
-  // Auto-seed initial photo & 2 starter clips from Nathalie's boutique pieces so preview is alive right away
-  const didSeedRef = useRef(false);
-  useEffect(() => {
-    if (didSeedRef.current) return;
-    const withImg = articles.filter((a) => a.photo || a.photos?.[0]);
-    if (withImg.length === 0) return;
-    didSeedRef.current = true;
-    const srcs = withImg.slice(0, 3).map((a) => ({
-      src: (a.photo || a.photos?.[0])!,
-      name: a.nom,
-    }));
-    setDesign((prev) =>
-      prev.photos[0]
-        ? prev
-        : {
-            ...prev,
-            photos: [srcs[0]?.src || null, srcs[1]?.src || null, srcs[2]?.src || null],
-          }
-    );
-    setClips((prev) => {
-      if (prev.length > 0) return prev;
-      return srcs.map((item, idx) => ({
-        id: `seed_${idx}_${Date.now()}`,
-        kind: "photo",
-        src: item.src,
-        thumbUrl: item.src,
-        name: item.name,
-        durationSec: 3,
-        caption: idx === 0 ? "" : item.name,
-      }));
+  const captureMiniThumbnail = useCallback((): string | undefined => {
+    const c = canvasRef.current;
+    if (!c || c.width === 0 || c.height === 0) return undefined;
+    try {
+      const targetW = 240;
+      const targetH = Math.max(120, Math.round((c.height / c.width) * targetW));
+      const tmp = document.createElement("canvas");
+      tmp.width = targetW;
+      tmp.height = targetH;
+      const ctx = tmp.getContext("2d");
+      if (!ctx) return undefined;
+      ctx.drawImage(c, 0, 0, targetW, targetH);
+      return tmp.toDataURL("image/jpeg", 0.72);
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const persistCurrentDraft = useCallback(async () => {
+    const hasContent =
+      design.photos.some(Boolean) ||
+      clips.length > 0 ||
+      Boolean(design.title?.trim()) ||
+      Boolean(design.subtitle?.trim()) ||
+      (design.accessories?.length || 0) > 0;
+    if (!hasContent) return;
+
+    const now = Date.now();
+    const labelDate = new Date(currentDraftCreatedAt).toLocaleDateString("fr-FR", {
+      day: "numeric",
+      month: "short",
     });
-  }, [articles]);
+    const draftTitle =
+      design.title?.trim() ||
+      (mode === "reel" ? `Vidéo / Reel du ${labelDate}` : `Publication du ${labelDate}`);
+
+    const draft: SavedPublicationDraft = {
+      id: currentDraftId,
+      title: draftTitle.slice(0, 60),
+      mode,
+      design,
+      clips,
+      reelStyle,
+      rhythm,
+      transition,
+      includeOutro,
+      thumbnailDataUrl: captureMiniThumbnail(),
+      createdAt: currentDraftCreatedAt,
+      updatedAt: now,
+    };
+
+    setSaveState("saving");
+    await savePublicationDraft(draft);
+    const updatedList = await listPublicationDrafts();
+    setDrafts(updatedList);
+    setSaveState("saved");
+  }, [
+    captureMiniThumbnail,
+    clips,
+    currentDraftCreatedAt,
+    currentDraftId,
+    design,
+    includeOutro,
+    mode,
+    reelStyle,
+    rhythm,
+    transition,
+  ]);
+
+  // Automatic debounced save whenever user edits in the Studio editor
+  useEffect(() => {
+    if (studioView !== "editor") return;
+    const t = window.setTimeout(() => {
+      void persistCurrentDraft();
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [studioView, persistCurrentDraft]);
+
+  const startNewPublication = (initialMode: StudioMode = "photo") => {
+    stopReelPlayback();
+    setIsPlayingPhotoAnim(false);
+    setSelectedAccessoryId(null);
+    originalSlotPhotosRef.current = {};
+    setCurrentDraftId(`pub_${Date.now()}`);
+    setCurrentDraftCreatedAt(Date.now());
+    setMode(initialMode);
+    const fresh = createInitialDesign(null);
+    setDesign({
+      ...fresh,
+      photos: [null, null, null],
+      format: initialMode === "reel" ? "story" : "portrait",
+    });
+    setClips([]);
+    setSelectedClipId(null);
+    setHistory([]);
+    setActiveSlot(0);
+    setTab("medias");
+    setAiReply(null);
+    setAiIdeas([]);
+    setExportedVideo(null);
+    setSaveState("idle");
+    setStudioView("editor");
+  };
+
+  const openSavedDraft = (draft: SavedPublicationDraft) => {
+    stopReelPlayback();
+    setIsPlayingPhotoAnim(false);
+    setSelectedAccessoryId(null);
+    originalSlotPhotosRef.current = {};
+    setCurrentDraftId(draft.id);
+    setCurrentDraftCreatedAt(draft.createdAt || Date.now());
+    setMode(draft.mode || "photo");
+    setDesign({
+      ...createInitialDesign(null),
+      ...draft.design,
+      photos: [
+        draft.design.photos?.[0] || null,
+        draft.design.photos?.[1] || null,
+        draft.design.photos?.[2] || null,
+      ],
+    });
+    setClips(draft.clips || []);
+    setSelectedClipId(draft.clips?.[0]?.id || null);
+    setReelStyle(draft.reelStyle || "galerie");
+    setRhythm(draft.rhythm || "doux");
+    setTransition(draft.transition || "fondu");
+    setIncludeOutro(draft.includeOutro ?? true);
+    setHistory([]);
+    setActiveSlot(0);
+    setTab("style");
+    setAiReply(null);
+    setExportedVideo(null);
+    setSaveState("saved");
+    setStudioView("editor");
+  };
+
+  const handleDeleteDraft = async (id: string) => {
+    await deletePublicationDraft(id);
+    setDrafts((prev) => prev.filter((d) => d.id !== id));
+    notify("Publication supprimée");
+  };
+
+  const returnToDraftsHome = async () => {
+    stopReelPlayback();
+    setIsPlayingPhotoAnim(false);
+    await persistCurrentDraft();
+    setStudioView("home");
+  };
 
   // Load HTMLImageElement for Photo mode
   useEffect(() => {
@@ -790,6 +936,7 @@ export default function PublicationCreatorStudio({
       { x: 0.5, y: 0.18 },
     ];
     const spot = spots[(design.accessories?.length || 0) % spots.length];
+    const defaults = ACCESSORY_TEXT_DEFAULTS[kind];
     const item: CreatorAccessoryItem = {
       id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       kind,
@@ -798,15 +945,16 @@ export default function PublicationCreatorStudio({
       scale: meta.defaultScale,
       rotation: 0,
       tone: meta.defaultTone,
-      animated: true,
+      animated: kind !== "texte_libre",
+      ...(defaults ? { customText: defaults.text, customSubtext: defaults.subtext } : {}),
     };
     updateDesign((prev) => ({
       ...prev,
       accessories: [...(prev.accessories || []), item],
     }));
     setSelectedAccessoryId(item.id);
-    if (mode === "photo") setIsPlayingPhotoAnim(true);
-    notify(`« ${meta.label} » posé ! Glissez-le où vous voulez sur la photo ☺`);
+    if (mode === "photo" && item.animated) setIsPlayingPhotoAnim(true);
+    notify(`« ${meta.label} » posé ! Vous pouvez le déplacer, modifier son texte ou le supprimer ☺`);
   };
 
   const updateSelectedAccessory = (patch: Partial<CreatorAccessoryItem>) => {
@@ -893,32 +1041,41 @@ export default function PublicationCreatorStudio({
 
     if (newClips.length === 0) return;
 
-    // If user picked any video OR multiple files (or is already in Reel mode): auto-build the pre-montage!
-    if (hasVideo || newClips.length > 1 || mode === "reel") {
-      setClips((prev) => {
-        const shouldReplaceSeeds = prev.every((c) => c.id.startsWith("seed_"));
-        return shouldReplaceSeeds ? newClips : [...prev, ...newClips];
-      });
-      setSelectedClipId(newClips[0].id);
-      setPlayTime(0);
-      if (mode !== "reel") {
-        setMode("reel");
-        updateDesign((p) => ({
-          ...p,
-          format: "story",
-          musicMood: p.musicMood === "aucune" ? "lofi" : p.musicMood,
-        }));
-      }
-      notify("Pré-montage vidéo créé automatiquement ! Appuyez sur ▶ pour voir ☺");
-    } else if (newPhotosForPost[0]) {
-      // Single photo in Photo mode
+    // If user is in Post Photo mode without any video: place photos into the chosen slot(s) without forcing Reel mode!
+    if (mode === "photo" && !hasVideo && newPhotosForPost.length > 0) {
       updateDesign((prev) => {
         const next = [...prev.photos];
-        next[activeSlot] = newPhotosForPost[0];
+        let cursor = activeSlot;
+        for (const pUrl of newPhotosForPost) {
+          if (cursor < Math.max(1, slotCount)) {
+            delete originalSlotPhotosRef.current[cursor];
+            next[cursor] = pUrl;
+            cursor += 1;
+          }
+        }
         return { ...prev, photos: next };
       });
-      notify("Photo ajoutée et gardée dans votre stock ✓");
+      notify(
+        newPhotosForPost.length > 1
+          ? `${newPhotosForPost.length} photos placées et gardées dans votre stock ✓`
+          : "Photo ajoutée et gardée dans votre stock ✓"
+      );
+      return;
     }
+
+    // Video import OR Reel mode: build/append the video pre-montage
+    setClips((prev) => [...prev, ...newClips]);
+    setSelectedClipId(newClips[0].id);
+    setPlayTime(0);
+    if (mode !== "reel") {
+      setMode("reel");
+      updateDesign((p) => ({
+        ...p,
+        format: "story",
+        musicMood: p.musicMood === "aucune" ? "lofi" : p.musicMood,
+      }));
+    }
+    notify("Pré-montage vidéo créé automatiquement ! Appuyez sur ▶ pour voir ☺");
   };
 
   // Pick a photo from Stock or Boutique
@@ -943,6 +1100,7 @@ export default function PublicationCreatorStudio({
       }
       notify(`« ${name} » ajoutée au montage ✓`);
     } else {
+      delete originalSlotPhotosRef.current[activeSlot];
       updateDesign((prev) => {
         const next = [...prev.photos];
         next[activeSlot] = src;
@@ -1108,7 +1266,80 @@ export default function PublicationCreatorStudio({
     notify(`Modèle « ${occ.name} » chargé ✓`);
   };
 
-  // Free AI Assistant (gemini-helium)
+  // 100% Free Neural AI Photo Background Removal & Scene Replacement
+  const applyFreePhotoBackground = async (
+    scene: PhotoBgSceneId,
+    custom?: PhotoBgCustomOptions,
+    slotOverride?: number
+  ) => {
+    const targetSlot =
+      typeof slotOverride === "number"
+        ? slotOverride
+        : design.photos[activeSlot]
+        ? activeSlot
+        : design.photos.findIndex(Boolean);
+
+    if (targetSlot < 0 || !design.photos[targetSlot]) {
+      notify("Placez d'abord une photo dans un emplacement pour changer son fond ☺");
+      return false;
+    }
+    if (bgProgress) return false;
+
+    const currentPhoto = design.photos[targetSlot]!;
+    const sourcePhoto = originalSlotPhotosRef.current[targetSlot] || currentPhoto;
+    if (!originalSlotPhotosRef.current[targetSlot]) {
+      originalSlotPhotosRef.current[targetSlot] = currentPhoto;
+    }
+
+    setBgProgress({ pct: 5, label: "Préparation du détourage IA gratuit…" });
+    try {
+      const retouchedUrl = await replacePhotoBackgroundFree(
+        sourcePhoto,
+        scene,
+        custom,
+        (pct, label) => setBgProgress({ pct, label })
+      );
+
+      updateDesign((prev) => {
+        const next = [...prev.photos];
+        next[targetSlot] = retouchedUrl;
+        return { ...prev, photos: next };
+      });
+
+      const saved: StockPhoto = {
+        id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: `Retouche ${PHOTO_BG_SCENES.find((s) => s.id === scene)?.shortLabel || "fond"}`,
+        dataUrl: retouchedUrl,
+        createdAt: Date.now(),
+        width: 1080,
+        height: 1080,
+      };
+      await saveStockPhoto(saved);
+      setStockPhotos((prev) => [saved, ...prev]);
+
+      const labelMeta = PHOTO_BG_SCENES.find((s) => s.id === scene)?.label || "nouveau décor";
+      notify(`Fond de la photo remplacé (${labelMeta}) ✓`);
+      return true;
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Impossible de modifier le fond de cette photo.");
+      return false;
+    } finally {
+      setBgProgress(null);
+    }
+  };
+
+  const restoreOriginalSlotPhoto = (slotIdx: number) => {
+    const orig = originalSlotPhotosRef.current[slotIdx];
+    if (!orig) return;
+    updateDesign((prev) => {
+      const next = [...prev.photos];
+      next[slotIdx] = orig;
+      return { ...prev, photos: next };
+    });
+    notify("Photo d'origine restaurée ✓");
+  };
+
+  // Free AI Assistant (gemini-helium + free neural photo background engine)
   const runAiAssist = async (promptOverride?: string) => {
     const finalPrompt = (promptOverride ?? aiPrompt).trim();
     if (!finalPrompt || aiLoading) return;
@@ -1128,7 +1359,7 @@ export default function PublicationCreatorStudio({
         }
       }
 
-      const resp = await fetch(apiUrl("/api/creator-ai"), {
+      const resp = await fetchAiWithRetry("/api/creator-ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1146,9 +1377,9 @@ export default function PublicationCreatorStudio({
           marches: marchesAVenir.slice(0, 2),
         }),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data?.error || "IA momentanément indisponible.");
-      if (data.patch) {
+      if (data.patch && Object.keys(data.patch).length > 0) {
         updateDesign((prev) => ({
           ...prev,
           ...data.patch,
@@ -1156,10 +1387,29 @@ export default function PublicationCreatorStudio({
           textOffsetY: 0,
         }));
       }
-      setAiReply(data.reply || "C'est prêt !");
+
+      // If the AI detected a real photo background removal/replacement request -> run the FREE neural cutout & scene compositor!
+      if (data.photoEdit && mode === "photo") {
+        const sceneId = (data.photoEdit.scene || "studio_blanc") as PhotoBgSceneId;
+        const customOpts: PhotoBgCustomOptions | undefined =
+          sceneId === "custom"
+            ? {
+                topColor: data.photoEdit.customTopColor,
+                bottomColor: data.photoEdit.customBottomColor,
+                sparkles: Boolean(data.photoEdit.sparkles),
+              }
+            : undefined;
+        setAiReply(
+          data.reply || "Je découpe votre création et je remplace le fond de la photo…"
+        );
+        await applyFreePhotoBackground(sceneId, customOpts);
+      } else {
+        setAiReply(data.reply || "C'est prêt !");
+        notify("Proposition IA appliquée ✓");
+      }
+
       setAiIdeas(Array.isArray(data.ideas) ? data.ideas : []);
       if (!promptOverride) setAiPrompt("");
-      notify("Proposition IA appliquée ✓");
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : "Erreur IA.");
     } finally {
@@ -1294,8 +1544,151 @@ export default function PublicationCreatorStudio({
   const stageW = Math.round(dims.w * stageScale);
   const stageH = Math.round(dims.h * stageScale);
 
+  if (studioView === "home") {
+    return (
+      <div className="w-full max-w-full font-[Poppins,sans-serif] text-[#2D2527] space-y-4">
+        <div className="bg-[#FFFDF8] border border-[#EFE7DF] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="text-[17px] font-bold text-[#2D2527]">
+              Que souhaitez-vous faire ?
+            </h2>
+            <p className="text-xs text-[#6B5E62] mt-0.5">
+              Commencez une publication vierge (vous placez vos photos vous-même) ou reprenez votre travail enregistré.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => startNewPublication("photo")}
+              className="min-h-[60px] p-3.5 rounded-2xl bg-[#2D2527] text-[#FFFDF8] flex items-center gap-3 text-left hover:bg-[#413639] active:scale-[0.99] transition cursor-pointer shadow-xs"
+            >
+              <span className="w-10 h-10 rounded-xl bg-[#FDF3C7] text-[#2D2527] flex items-center justify-center shrink-0">
+                <Plus size={20} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">Nouvelle publication photo</span>
+                <span className="block text-[11px] text-[#E6DCE0]">Modèles vierges prêts à remplir</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => startNewPublication("reel")}
+              className="min-h-[60px] p-3.5 rounded-2xl bg-[#FFEFF4] border border-[#F3D2DF] text-[#2D2527] flex items-center gap-3 text-left hover:bg-[#FDE4ED] active:scale-[0.99] transition cursor-pointer"
+            >
+              <span className="w-10 h-10 rounded-xl bg-white text-[#2D2527] flex items-center justify-center shrink-0 shadow-xs">
+                <Film size={19} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">Nouvelle vidéo / Reel</span>
+                <span className="block text-[11px] text-[#6B5E62]">Montage simple photos + vidéos</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#EFE7DF] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-[#2D2527] flex items-center gap-2">
+              <FolderOpen size={16} className="text-[#C95C7E]" />
+              <span>Mes publications enregistrées ({drafts.length})</span>
+            </h3>
+          </div>
+
+          {!draftsLoaded ? (
+            <div className="py-6 text-center text-xs text-[#7A6D71]">Chargement…</div>
+          ) : drafts.length === 0 ? (
+            <div className="py-6 px-4 text-center rounded-xl border border-dashed border-[#E6DBD1] bg-[#FAF6F1] text-xs text-[#6B5E62] leading-relaxed">
+              Aucune publication enregistrée pour le moment.<br />
+              Dès que vous créez une publication, elle s&apos;enregistre automatiquement ici pour la reprendre quand vous voulez.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {drafts.map((d) => (
+                <div
+                  key={d.id}
+                  className="rounded-xl border border-[#EFE7DF] bg-[#FFFDF8] p-2.5 flex items-center gap-3 hover:border-[#D9C9BC] transition"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openSavedDraft(d)}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <div className="w-14 h-16 rounded-lg bg-[#F5EFE9] border border-[#EAE0D6] overflow-hidden shrink-0 flex items-center justify-center">
+                      {d.thumbnailDataUrl ? (
+                        <img
+                          src={d.thumbnailDataUrl}
+                          alt={d.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon size={18} className="text-[#9E9095]" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[#2D2527] truncate">{d.title}</div>
+                      <div className="text-[11px] text-[#7A6D71] flex items-center gap-1 mt-0.5">
+                        <Clock size={11} />
+                        <span>
+                          {new Date(d.updatedAt).toLocaleDateString("fr-FR", {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#FDF3C7] text-[#2D2527] text-[10px] font-semibold">
+                        {d.mode === "reel" ? "Vidéo / Reel" : "Post Photo"}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDraft(d.id)}
+                    className="w-9 h-9 rounded-lg bg-[#F6EFE9] text-[#7A6D71] hover:bg-[#FFE6EE] hover:text-[#9E2448] flex items-center justify-center shrink-0 cursor-pointer"
+                    title="Supprimer cette publication"
+                    aria-label="Supprimer cette publication"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-full font-[Poppins,sans-serif] text-[#2D2527]">
+      {/* ==================== SAVED DRAFTS BACK BAR ==================== */}
+      <div className="flex items-center justify-between gap-2 pb-2 mb-2">
+        <button
+          type="button"
+          onClick={returnToDraftsHome}
+          className="min-h-[36px] px-3 rounded-xl bg-[#F5EFE9] text-[#2D2527] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#EDE4DC] cursor-pointer"
+        >
+          <ChevronLeft size={15} />
+          <span>Mes publications</span>
+        </button>
+        <span className="text-[11px] font-semibold text-[#6E6165] inline-flex items-center gap-1">
+          {saveState === "saving" ? (
+            <>
+              <Loader2 size={12} className="animate-spin" />
+              <span>Enregistrement…</span>
+            </>
+          ) : saveState === "saved" ? (
+            <>
+              <Check size={12} className="text-[#2E7D5B]" />
+              <span>Enregistré</span>
+            </>
+          ) : (
+            <span>Sauvegarde auto</span>
+          )}
+        </span>
+      </div>
+
       {/* ==================== SINGLE COMPACT TOP BAR ==================== */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-3 mb-3 border-b border-[#EFE7DF]">
         {/* Mode Switch: Post Photo vs Vidéo / Reel */}
@@ -1441,14 +1834,25 @@ export default function PublicationCreatorStudio({
                     </button>
                   )}
                   {design.photos[activeSlot] && (
-                    <button
-                      type="button"
-                      onClick={() => setEraserOpen(true)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF8FA]"
-                    >
-                      <Eraser size={12} />
-                      <span>Gommer</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setTab("medias")}
+                        className="px-2.5 py-1 rounded-lg bg-[#FDF3C7] border border-[#E6C768] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#F9E9A6]"
+                        title="Retirer ou changer le fond de la photo gratuitement"
+                      >
+                        <Scissors size={12} />
+                        <span>Fond IA</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEraserOpen(true)}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF8FA]"
+                      >
+                        <Eraser size={12} />
+                        <span>Gommer</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1684,18 +2088,35 @@ export default function PublicationCreatorStudio({
                       type="text"
                       value={aiPrompt}
                       onChange={(e) => setAiPrompt(e.target.value)}
-                      placeholder="Demandez à l'IA (ex : post lumineux Fête des Mères 28 €)…"
+                      placeholder="Ex : retire le fond et mets un décor Nouvel An, ou crée un post 28 €…"
                       className="flex-1 min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-white text-xs focus:outline-none focus:border-[#2D2527]"
                     />
                     <button
                       type="submit"
-                      disabled={aiLoading || !aiPrompt.trim()}
+                      disabled={aiLoading || Boolean(bgProgress) || !aiPrompt.trim()}
                       className="min-h-[40px] px-3 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
                     >
-                      {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
+                      {aiLoading || bgProgress ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
                       <span>OK</span>
                     </button>
                   </form>
+                  {bgProgress && (
+                    <div className="rounded-xl bg-[#FDF9F0] border border-[#EAD48C] p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-[#2D2527]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Loader2 size={12} className="animate-spin" />
+                          <span>{bgProgress.label}</span>
+                        </span>
+                        <span>{bgProgress.pct}%</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[#EFE5D2] overflow-hidden">
+                        <div
+                          className="h-full bg-[#2D2527] transition-all duration-200"
+                          style={{ width: `${bgProgress.pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={aiLoading}
@@ -1905,23 +2326,114 @@ export default function PublicationCreatorStudio({
                   />
                 </label>
 
-                {mode === "photo" && slotCount > 1 && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-[#6B5E62]">Emplacement :</span>
-                    {Array.from({ length: slotCount }).map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setActiveSlot(idx)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                          activeSlot === idx
-                            ? "bg-[#2D2527] text-[#FFFDF8]"
-                            : "bg-[#F5EFE9] text-[#5E5257]"
-                        }`}
-                      >
-                        Photo {idx + 1}
-                      </button>
-                    ))}
+                {mode === "photo" && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold text-[#6B5E62]">
+                      {slotCount > 1 ? "Emplacement :" : "Photo :"}
+                    </span>
+                    {Array.from({ length: slotCount }).map((_, idx) => {
+                      const hasPhoto = Boolean(design.photos[idx]);
+                      return (
+                        <div key={idx} className="inline-flex items-center">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSlot(idx)}
+                            className={`min-h-[34px] px-3 py-1 text-xs font-bold cursor-pointer transition ${
+                              hasPhoto ? "rounded-l-lg" : "rounded-lg"
+                            } ${
+                              activeSlot === idx
+                                ? "bg-[#2D2527] text-[#FFFDF8]"
+                                : "bg-[#F5EFE9] text-[#5E5257]"
+                            }`}
+                          >
+                            Photo {idx + 1} {hasPhoto ? "✓" : ""}
+                          </button>
+                          {hasPhoto && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDesign((prev) => {
+                                  const next = [...prev.photos];
+                                  next[idx] = null;
+                                  return { ...prev, photos: next };
+                                })
+                              }
+                              className="min-h-[34px] px-2 rounded-r-lg bg-[#EAE0D6] text-[#5E5257] hover:bg-[#FFDCE7] hover:text-[#9E2448] flex items-center justify-center cursor-pointer"
+                              title={`Vider Photo ${idx + 1}`}
+                              aria-label={`Vider Photo ${idx + 1}`}
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {mode === "photo" && design.photos[activeSlot] && (
+                  <div className="rounded-2xl bg-[#FFFDF8] border border-[#EFE3DA] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#2D2527] inline-flex items-center gap-1.5">
+                        <Scissors size={14} className="text-[#C95C7E]" />
+                        <span>Retirer / changer le fond de la photo (Gratuit)</span>
+                      </span>
+                      {originalSlotPhotosRef.current[activeSlot] && (
+                        <button
+                          type="button"
+                          onClick={() => restoreOriginalSlotPhoto(activeSlot)}
+                          className="text-[11px] font-semibold text-[#6B5E62] underline cursor-pointer"
+                        >
+                          Photo d&apos;origine
+                        </button>
+                      )}
+                    </div>
+
+                    {bgProgress && (
+                      <div className="rounded-xl bg-[#FDF3C7] px-2.5 py-2 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-[#2D2527]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Loader2 size={12} className="animate-spin" />
+                            <span>{bgProgress.label}</span>
+                          </span>
+                          <span>{bgProgress.pct}%</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-white/70 overflow-hidden">
+                          <div
+                            className="h-full bg-[#2D2527] transition-all duration-200"
+                            style={{ width: `${bgProgress.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {PHOTO_BG_SCENES.map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          disabled={Boolean(bgProgress)}
+                          onClick={() => applyFreePhotoBackground(sc.id)}
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#E8DFD6] bg-white hover:border-[#2D2527] disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                        >
+                          {sc.imageUrl ? (
+                            <img
+                              src={sc.imageUrl}
+                              alt={sc.shortLabel}
+                              className="w-5 h-5 rounded-md object-cover border border-black/10 shrink-0"
+                            />
+                          ) : (
+                            <span
+                              className="w-5 h-5 rounded-md border border-black/10 shrink-0"
+                              style={{ background: sc.previewGradient }}
+                            />
+                          )}
+                          <span className="text-[11px] font-bold text-[#2D2527] whitespace-nowrap">
+                            {sc.shortLabel}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -2063,49 +2575,206 @@ export default function PublicationCreatorStudio({
                   </div>
                 </div>
 
-                {/* 3 Simple Text Fields */}
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2.5">
+                {/* EVERY SINGLE TEXT ON THE PHOTO — INDIVIDUALLY EDITABLE & DELETABLE */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#2D2527]">
+                      Chaque texte sur la photo (modifiable &amp; supprimable séparément)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDesign((p) => ({
+                          ...p,
+                          showLogo: false,
+                          brandText: "",
+                          kicker: "",
+                          title: "",
+                          subtitle: "",
+                          badge: "",
+                          cta: "",
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-[#FFF1F5] text-[#6D071A] text-[11px] font-bold hover:bg-[#FFE3EC] cursor-pointer shrink-0"
+                    >
+                      Tout effacer
+                    </button>
+                  </div>
+
+                  {/* 1. Signature / Marque (ex: Nath Point Brod) */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                      Signature en haut (ex : Nath Point Brod)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={design.showLogo ? design.brandText ?? "Nath Point Brod" : ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateDesign(
+                            (p) => ({ ...p, brandText: val, showLogo: val.trim().length > 0 }),
+                            false
+                          );
+                        }}
+                        placeholder="Vide = masquée"
+                        className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                      />
+                      {(design.showLogo && (design.brandText ?? "Nath Point Brod").trim()) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDesign((p) => ({ ...p, showLogo: false, brandText: "" }))
+                          }
+                          title="Supprimer uniquement cette signature"
+                          className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Sur-titre / Petite phrase du haut (kicker) */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                      Petite phrase du haut (sur-titre)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={design.kicker}
+                        onChange={(e) =>
+                          updateDesign((p) => ({ ...p, kicker: e.target.value }), false)
+                        }
+                        placeholder="Vide = masquée"
+                        className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                      />
+                      {design.kicker.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, kicker: "" }))}
+                          title="Supprimer uniquement cette petite phrase"
+                          className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Titre principal */}
                   <div>
                     <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
                       Titre principal
                     </label>
-                    <input
-                      type="text"
-                      value={design.title}
-                      onChange={(e) =>
-                        updateDesign((p) => ({ ...p, title: e.target.value }), false)
-                      }
-                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs font-semibold focus:outline-none focus:border-[#2D2527]"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={design.title}
+                        onChange={(e) =>
+                          updateDesign((p) => ({ ...p, title: e.target.value }), false)
+                        }
+                        placeholder="Vide = masqué"
+                        className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs font-semibold focus:outline-none focus:border-[#2D2527]"
+                      />
+                      {design.title.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, title: "" }))}
+                          title="Supprimer uniquement le titre"
+                          className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {/* 4. Sous-titre */}
                   <div>
                     <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
-                      Étiquette / Prix
+                      Sous-titre / phrase descriptive
                     </label>
-                    <input
-                      type="text"
-                      value={design.badge}
-                      onChange={(e) =>
-                        updateDesign((p) => ({ ...p, badge: e.target.value }), false)
-                      }
-                      placeholder="Ex : 28 €"
-                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={design.subtitle}
+                        onChange={(e) =>
+                          updateDesign((p) => ({ ...p, subtitle: e.target.value }), false)
+                        }
+                        placeholder="Vide = masqué"
+                        className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                      />
+                      {design.subtitle.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, subtitle: "" }))}
+                          title="Supprimer uniquement le sous-titre"
+                          className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
-                    Sous-titre
-                  </label>
-                  <input
-                    type="text"
-                    value={design.subtitle}
-                    onChange={(e) =>
-                      updateDesign((p) => ({ ...p, subtitle: e.target.value }), false)
-                    }
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
-                  />
+                  {/* 5 & 6. Étiquette / Prix + Bouton / Lien du bas (CTA) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                        Étiquette / Prix (en haut à droite)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={design.badge}
+                          onChange={(e) =>
+                            updateDesign((p) => ({ ...p, badge: e.target.value }), false)
+                          }
+                          placeholder="Ex : 28 € (vide = masqué)"
+                          className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                        />
+                        {design.badge.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, badge: "" }))}
+                            title="Supprimer uniquement l'étiquette"
+                            className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                        Bouton / Site en bas (ex : nathpointbrod.fr)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={design.cta}
+                          onChange={(e) =>
+                            updateDesign((p) => ({ ...p, cta: e.target.value }), false)
+                          }
+                          placeholder="Vide = masqué"
+                          className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                        />
+                        {design.cta.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, cta: "" }))}
+                            title="Supprimer uniquement ce bouton"
+                            className="w-9 h-9 rounded-xl bg-[#FFF1F5] text-[#6D071A] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#FFE3EC]"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Ready-to-Paste Social Caption */}
@@ -2188,13 +2857,58 @@ export default function PublicationCreatorStudio({
                   </div>
                 </div>
 
+                {/* Placed stickers list for easy 1-tap selection / deletion on phone */}
+                {(design.accessories?.length || 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {design.accessories.map((acc) => {
+                      const label =
+                        acc.customText?.trim() ||
+                        CREATOR_ACCESSORY_CATALOG.find((x) => x.kind === acc.kind)?.label ||
+                        "Autocollant";
+                      const isSel = acc.id === selectedAccessoryId;
+                      return (
+                        <div
+                          key={acc.id}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold ${
+                            isSel
+                              ? "bg-[#2D2527] text-white border-[#2D2527]"
+                              : "bg-white text-[#2D2527] border-[#E5DBD1]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAccessoryId(acc.id)}
+                            className="cursor-pointer max-w-[120px] truncate"
+                          >
+                            {label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDesign((prev) => ({
+                                ...prev,
+                                accessories: (prev.accessories || []).filter((a) => a.id !== acc.id),
+                              }));
+                              if (selectedAccessoryId === acc.id) setSelectedAccessoryId(null);
+                            }}
+                            title="Supprimer cet autocollant"
+                            className="ml-0.5 opacity-80 hover:opacity-100 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Selected Accessory Quick Adjustment Bar */}
                 {selectedAccessory && (
                   <div className="bg-[#FFF9F2] border border-[#EAE0D5] rounded-2xl p-3 flex flex-col gap-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[#2D2527]">
                         {CREATOR_ACCESSORY_CATALOG.find((x) => x.kind === selectedAccessory.kind)
-                          ?.label || "Accessoire"}{" "}
+                          ?.label || "Autocollant"}{" "}
                         sélectionné
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -2213,13 +2927,48 @@ export default function PublicationCreatorStudio({
                         <button
                           type="button"
                           onClick={removeSelectedAccessory}
-                          className="w-7 h-7 rounded-lg bg-[#FFEFF4] text-[#9E324B] flex items-center justify-center cursor-pointer"
-                          title="Retirer cet accessoire"
+                          className="px-2.5 h-7 rounded-lg bg-[#FFEFF4] text-[#9E324B] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          title="Supprimer cet autocollant"
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={12} />
+                          <span>Supprimer</span>
                         </button>
                       </div>
                     </div>
+
+                    {/* Editable text inputs for any sticker that displays text */}
+                    {ACCESSORY_TEXT_DEFAULTS[selectedAccessory.kind] && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={
+                            selectedAccessory.customText ??
+                            ACCESSORY_TEXT_DEFAULTS[selectedAccessory.kind]?.text ??
+                            ""
+                          }
+                          onChange={(e) =>
+                            updateSelectedAccessory({ customText: e.target.value })
+                          }
+                          placeholder="Modifier le texte de l'autocollant…"
+                          className="w-full min-h-[36px] px-2.5 rounded-xl border border-[#E5DBD1] bg-white text-xs font-semibold text-[#2D2527] focus:outline-none focus:border-[#2D2527]"
+                        />
+                        {selectedAccessory.kind === "fait_main" && (
+                          <input
+                            type="text"
+                            value={
+                              selectedAccessory.customSubtext ??
+                              ACCESSORY_TEXT_DEFAULTS.fait_main?.subtext ??
+                              ""
+                            }
+                            onChange={(e) =>
+                              updateSelectedAccessory({ customSubtext: e.target.value })
+                            }
+                            placeholder="2e ligne (vide = masquée)"
+                            className="w-full min-h-[36px] px-2.5 rounded-xl border border-[#E5DBD1] bg-white text-xs text-[#2D2527] focus:outline-none focus:border-[#2D2527]"
+                          />
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       {/* Size & Rotation */}

@@ -5,7 +5,7 @@ import "firebase/compat/firestore";
 import AtelierAssistant from "./components/AtelierAssistant";
 import PublicationCreatorStudio from "./components/PublicationCreatorStudio";
 import { PWAInstallButton, OfflineIndicator } from "./components/PWAInstallButton";
-import { Camera, Heart, Lock, Scissors, Sparkles, Store } from "lucide-react";
+import { Camera, Heart, Scissors, Sparkles, Store } from "lucide-react";
 import { loadAppearancePrefs, saveAppearancePrefs } from "./utils/appearancePrefs";
 
 /* ================================================================== */
@@ -1085,19 +1085,22 @@ function NathPointBrod() {
       {/* ================= BOUTIQUE ================= */}
       {!enAtelier && (
         <>
-          <header className="entete entete-boutique">
-            <div className="entete-boutique-bar">
-              <PWAInstallButton variant="boutique" />
-              <button
-                type="button"
-                className="btn-acces-atelier"
-                onClick={() => { window.location.hash = "#atelier"; }}
-                aria-label="Passer en mode Atelier"
-              >
-                <Lock size={14} />
-                <span>{utilisateur ? "Mon Atelier" : "Atelier"}</span>
-              </button>
-            </div>
+          <header
+            className="entete"
+            onClick={(e) => {
+              // Accès discret pour Nathalie : 3 clics rapides sur le logo ouvre l'Atelier (invisible pour les clientes)
+              const el = e.currentTarget;
+              const now = Date.now();
+              const prev = Number(el.dataset.tapTs || 0);
+              const count = now - prev < 650 ? Number(el.dataset.tapCount || 0) + 1 : 1;
+              el.dataset.tapTs = String(now);
+              el.dataset.tapCount = String(count);
+              if (count >= 3) {
+                el.dataset.tapCount = "0";
+                window.location.hash = "#atelier";
+              }
+            }}
+          >
             <Logo />
           </header>
           <div className="bandeau">

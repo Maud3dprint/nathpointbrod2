@@ -59,6 +59,7 @@ export interface CreatorDesignState {
   brightness: number;
   warmth: number;
   showLogo: boolean;
+  brandText?: string;
   showStitch: boolean;
   musicMood: MusicMood;
   customMusicId: string | null;
@@ -474,6 +475,7 @@ export function createInitialDesign(firstPhoto?: string | null): CreatorDesignSt
     brightness: 100,
     warmth: 0,
     showLogo: true,
+    brandText: "Nath Point Brod",
     showStitch: false,
     musicMood: "lofi",
     customMusicId: null,
@@ -631,8 +633,11 @@ function drawSubtleWatermark(
   x: number,
   y: number,
   lightText: boolean,
-  align: "left" | "center" = "left"
+  align: "left" | "center" = "left",
+  brandText = "Nath Point Brod"
 ) {
+  const label = brandText.trim();
+  if (!label) return;
   const s = W / 1080;
   ctx.save();
   ctx.textAlign = align;
@@ -643,7 +648,7 @@ function drawSubtleWatermark(
   }
   ctx.font = `600 ${Math.round(32 * s)}px Fraunces, Georgia, serif`;
   ctx.fillStyle = lightText ? "#FFFDF8" : "#2D2527";
-  ctx.fillText("Nath Point Brod", x, y);
+  ctx.fillText(label, x, y);
   ctx.restore();
 }
 
@@ -770,95 +775,105 @@ export function drawCreatorDesignToCanvas(
   ctx.fillStyle = pal.bandeau;
   ctx.fillRect(0, 0, W, H);
 
+  const brandLabel = (design.brandText ?? "Nath Point Brod").trim();
+  const showBrand = Boolean(design.showLogo && brandLabel);
+  const hasAnyText = Boolean(
+    design.kicker.trim() || design.title.trim() || design.subtitle.trim() || design.cta.trim()
+  );
+
   // =========================================================================
   // 1. VERRE DOUX 2027 (Frosted luminous floating card over full-bleed photo)
   // =========================================================================
   if (design.templateId === "glass") {
     drawCoverPhoto(ctx, images[0], 0, 0, W, H, 0, design, 0, animZoom);
 
-    const cardPad = Math.round(52 * s);
-    const cardW = W - cardPad * 2;
-    const cardH = Math.round((isStory ? 390 : isBanner ? 245 : 330) * s);
-    const cardX = cardPad + dx;
-    const cardY = H - cardH - Math.round((isStory ? 116 : 52) * s) + dy;
+    if (hasAnyText) {
+      const cardPad = Math.round(52 * s);
+      const cardW = W - cardPad * 2;
+      const cardH = Math.round((isStory ? 390 : isBanner ? 245 : 330) * s);
+      const cardX = cardPad + dx;
+      const cardY = H - cardH - Math.round((isStory ? 116 : 52) * s) + dy;
 
-    ctx.save();
-    ctx.globalAlpha = textFade;
-    if (animScale !== 1) {
-      const cxCard = cardX + cardW / 2;
-      const cyCard = cardY + cardH / 2;
-      ctx.translate(cxCard, cyCard);
-      ctx.scale(animScale, animScale);
-      ctx.translate(-cxCard, -cyCard);
-    }
-    ctx.shadowColor = "rgba(38, 28, 32, 0.14)";
-    ctx.shadowBlur = 36 * s;
-    ctx.shadowOffsetY = 12 * s;
-    roundRect(ctx, cardX, cardY, cardW, cardH, 34 * s);
-    ctx.fillStyle = isDarkPal
-      ? "rgba(109, 7, 26, 0.82)"
-      : design.palette === "rose"
-      ? "rgba(255, 244, 248, 0.88)"
-      : design.palette === "jaune"
-      ? "rgba(254, 249, 224, 0.90)"
-      : "rgba(255, 253, 249, 0.88)";
-    ctx.fill();
-    ctx.shadowColor = "transparent";
-    ctx.lineWidth = 1.5 * s;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-    ctx.stroke();
-
-    const innerPad = 46 * s;
-    const textMaxW = cardW - innerPad * 2;
-    const tx = design.align === "center" ? cardX + cardW / 2 : cardX + innerPad;
-    let ty = cardY + Math.round(58 * s);
-    ctx.textAlign = design.align;
-
-    if (design.kicker.trim()) {
-      ctx.font = `600 ${Math.round(19 * s * tScale)}px ${kickerFont}`;
-      ctx.fillStyle = isDarkPal ? "#F3D617" : "#8A6D74";
-      ctx.fillText(design.kicker.trim().toUpperCase(), tx, ty, textMaxW);
-      ty += 48 * s * tScale;
-    }
-
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 54) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 2);
-    lines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (headSize * 1.12), textMaxW));
-    ty += lines.length * (headSize * 1.12) + 12 * s;
-
-    if (tAnim.subtitleText.trim()) {
       ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      const subSize = Math.round(24 * s * tScale);
-      ctx.font = `400 ${subSize}px ${bodyFont}`;
-      ctx.fillStyle = mutedInk;
-      const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
-      subLines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (subSize * 1.34), textMaxW));
-      ty += subLines.length * (subSize * 1.34) + 18 * s;
+      ctx.globalAlpha = textFade;
+      if (animScale !== 1) {
+        const cxCard = cardX + cardW / 2;
+        const cyCard = cardY + cardH / 2;
+        ctx.translate(cxCard, cyCard);
+        ctx.scale(animScale, animScale);
+        ctx.translate(-cxCard, -cyCard);
+      }
+      ctx.shadowColor = "rgba(38, 28, 32, 0.14)";
+      ctx.shadowBlur = 36 * s;
+      ctx.shadowOffsetY = 12 * s;
+      roundRect(ctx, cardX, cardY, cardW, cardH, 34 * s);
+      ctx.fillStyle = isDarkPal
+        ? "rgba(109, 7, 26, 0.82)"
+        : design.palette === "rose"
+        ? "rgba(255, 244, 248, 0.88)"
+        : design.palette === "jaune"
+        ? "rgba(254, 249, 224, 0.90)"
+        : "rgba(255, 253, 249, 0.88)";
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.lineWidth = 1.5 * s;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.stroke();
+
+      const innerPad = 46 * s;
+      const textMaxW = cardW - innerPad * 2;
+      const tx = design.align === "center" ? cardX + cardW / 2 : cardX + innerPad;
+      let ty = cardY + Math.round(58 * s);
+      ctx.textAlign = design.align;
+
+      if (design.kicker.trim()) {
+        ctx.font = `600 ${Math.round(19 * s * tScale)}px ${kickerFont}`;
+        ctx.fillStyle = isDarkPal ? "#F3D617" : "#8A6D74";
+        ctx.fillText(design.kicker.trim().toUpperCase(), tx, ty, textMaxW);
+        ty += 48 * s * tScale;
+      }
+
+      if (tAnim.titleText.trim()) {
+        const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 54) * s * tScale);
+        ctx.font = `600 ${headSize}px ${titleFont}`;
+        ctx.fillStyle = ink;
+        const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 2);
+        lines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (headSize * 1.12), textMaxW));
+        ty += lines.length * (headSize * 1.12) + 12 * s;
+      }
+
+      if (tAnim.subtitleText.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        const subSize = Math.round(24 * s * tScale);
+        ctx.font = `400 ${subSize}px ${bodyFont}`;
+        ctx.fillStyle = mutedInk;
+        const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
+        subLines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (subSize * 1.34), textMaxW));
+        ty += subLines.length * (subSize * 1.34) + 18 * s;
+        ctx.restore();
+      }
+
+      if (design.cta.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        drawRefinedCta(
+          ctx,
+          design.cta,
+          tx,
+          Math.min(ty, cardY + cardH - 72 * s),
+          design.align,
+          isDarkPal,
+          s,
+          textMaxW
+        );
+        ctx.restore();
+      }
       ctx.restore();
     }
 
-    if (design.cta.trim()) {
-      ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      drawRefinedCta(
-        ctx,
-        design.cta,
-        tx,
-        Math.min(ty, cardY + cardH - 72 * s),
-        design.align,
-        isDarkPal,
-        s,
-        textMaxW
-      );
-      ctx.restore();
-    }
-    ctx.restore();
-
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, 56 * s, (isStory ? 102 : 68) * s, true);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, 56 * s, (isStory ? 102 : 68) * s, true, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 280 * s, (isStory ? 62 : 34) * s);
   }
@@ -869,70 +884,74 @@ export function drawCreatorDesignToCanvas(
   else if (design.templateId === "editorial") {
     drawCoverPhoto(ctx, images[0], 0, 0, W, H, 0, design, 0, animZoom);
 
-    const scrimTop = H * (isStory ? 0.52 : 0.48);
-    const botGrad = ctx.createLinearGradient(0, scrimTop, 0, H);
-    botGrad.addColorStop(0, "rgba(28, 22, 24, 0)");
-    botGrad.addColorStop(0.55, "rgba(28, 22, 24, 0.46)");
-    botGrad.addColorStop(1, "rgba(22, 18, 20, 0.78)");
-    ctx.fillStyle = botGrad;
-    ctx.fillRect(0, scrimTop, W, H - scrimTop);
+    if (hasAnyText) {
+      const scrimTop = H * (isStory ? 0.52 : 0.48);
+      const botGrad = ctx.createLinearGradient(0, scrimTop, 0, H);
+      botGrad.addColorStop(0, "rgba(28, 22, 24, 0)");
+      botGrad.addColorStop(0.55, "rgba(28, 22, 24, 0.46)");
+      botGrad.addColorStop(1, "rgba(22, 18, 20, 0.78)");
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(0, scrimTop, W, H - scrimTop);
 
-    const padX = Math.round(70 * s);
-    const textMaxW = W - padX * 2;
-    const anchorX = (design.align === "center" ? W / 2 : padX) + dx;
-    let baseY = H - Math.round((isStory ? 375 : isBanner ? 225 : 315) * s) + dy;
+      const padX = Math.round(70 * s);
+      const textMaxW = W - padX * 2;
+      const anchorX = (design.align === "center" ? W / 2 : padX) + dx;
+      let baseY = H - Math.round((isStory ? 375 : isBanner ? 225 : 315) * s) + dy;
 
-    ctx.save();
-    ctx.globalAlpha = textFade;
-    if (animScale !== 1) {
-      ctx.translate(W / 2, baseY + 80 * s);
-      ctx.scale(animScale, animScale);
-      ctx.translate(-W / 2, -(baseY + 80 * s));
-    }
-    ctx.textAlign = design.align;
-
-    const ruleW = 64 * s;
-    const ruleX = design.align === "center" ? anchorX - ruleW / 2 : anchorX;
-    ctx.fillStyle = "#FDF3C7";
-    roundRect(ctx, ruleX, baseY - 26 * s, ruleW, 4 * s, 2 * s);
-    ctx.fill();
-
-    if (design.kicker.trim()) {
-      ctx.font = `600 ${Math.round(20 * s * tScale)}px ${kickerFont}`;
-      ctx.fillStyle = "rgba(255, 253, 248, 0.85)";
-      ctx.fillText(design.kicker.trim().toUpperCase(), anchorX, baseY + 12 * s, textMaxW);
-      baseY += 54 * s * tScale;
-    }
-
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 82 : 64) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = "#FFFDF8";
-    const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 3);
-    lines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (headSize * 1.12), textMaxW));
-    baseY += lines.length * (headSize * 1.12) + 14 * s;
-
-    if (tAnim.subtitleText.trim()) {
       ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      const subSize = Math.round(26 * s * tScale);
-      ctx.font = `400 ${subSize}px ${bodyFont}`;
-      ctx.fillStyle = "rgba(255, 253, 248, 0.88)";
-      const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
-      subLines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (subSize * 1.36), textMaxW));
-      baseY += subLines.length * (subSize * 1.36) + 22 * s;
+      ctx.globalAlpha = textFade;
+      if (animScale !== 1) {
+        ctx.translate(W / 2, baseY + 80 * s);
+        ctx.scale(animScale, animScale);
+        ctx.translate(-W / 2, -(baseY + 80 * s));
+      }
+      ctx.textAlign = design.align;
+
+      const ruleW = 64 * s;
+      const ruleX = design.align === "center" ? anchorX - ruleW / 2 : anchorX;
+      ctx.fillStyle = "#FDF3C7";
+      roundRect(ctx, ruleX, baseY - 26 * s, ruleW, 4 * s, 2 * s);
+      ctx.fill();
+
+      if (design.kicker.trim()) {
+        ctx.font = `600 ${Math.round(20 * s * tScale)}px ${kickerFont}`;
+        ctx.fillStyle = "rgba(255, 253, 248, 0.85)";
+        ctx.fillText(design.kicker.trim().toUpperCase(), anchorX, baseY + 12 * s, textMaxW);
+        baseY += 54 * s * tScale;
+      }
+
+      if (tAnim.titleText.trim()) {
+        const headSize = Math.round((design.fontStyle === "manuscrit" ? 82 : 64) * s * tScale);
+        ctx.font = `600 ${headSize}px ${titleFont}`;
+        ctx.fillStyle = "#FFFDF8";
+        const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 3);
+        lines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (headSize * 1.12), textMaxW));
+        baseY += lines.length * (headSize * 1.12) + 14 * s;
+      }
+
+      if (tAnim.subtitleText.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        const subSize = Math.round(26 * s * tScale);
+        ctx.font = `400 ${subSize}px ${bodyFont}`;
+        ctx.fillStyle = "rgba(255, 253, 248, 0.88)";
+        const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
+        subLines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (subSize * 1.36), textMaxW));
+        baseY += subLines.length * (subSize * 1.36) + 22 * s;
+        ctx.restore();
+      }
+
+      if (design.cta.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        drawRefinedCta(ctx, design.cta, anchorX, baseY, design.align, true, s, textMaxW);
+        ctx.restore();
+      }
       ctx.restore();
     }
 
-    if (design.cta.trim()) {
-      ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      drawRefinedCta(ctx, design.cta, anchorX, baseY, design.align, true, s, textMaxW);
-      ctx.restore();
-    }
-    ctx.restore();
-
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, 64 * s, (isStory ? 104 : 72) * s, true);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, 64 * s, (isStory ? 104 : 72) * s, true, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 280 * s, (isStory ? 64 : 36) * s);
   }
@@ -987,12 +1006,14 @@ export function drawCreatorDesignToCanvas(
       ty += 48 * s * tScale;
     }
 
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 54) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
-    lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
-    ty += lines.length * (headSize * 1.12) + 12 * s;
+    if (tAnim.titleText.trim()) {
+      const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 54) * s * tScale);
+      ctx.font = `600 ${headSize}px ${titleFont}`;
+      ctx.fillStyle = ink;
+      const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
+      lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
+      ty += lines.length * (headSize * 1.12) + 12 * s;
+    }
 
     if (tAnim.subtitleText.trim()) {
       ctx.save();
@@ -1014,8 +1035,8 @@ export function drawCreatorDesignToCanvas(
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, W / 2, (isStory ? 108 : 66) * s, isDarkPal, "center");
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, W / 2, (isStory ? 108 : 66) * s, isDarkPal, "center", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 270 * s, topSpace + 24 * s);
   }
@@ -1053,23 +1074,25 @@ export function drawCreatorDesignToCanvas(
       curY += 38 * s;
     }
 
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 52) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW - 40 * s, 3);
-    const boxH = headSize * 1.32;
-    lines.forEach((line, i) => {
-      const lw = Math.min(maxW, ctx.measureText(line).width + 48 * s);
-      const lx = design.align === "center" ? anchorX - lw / 2 : anchorX;
-      const ly = curY + i * (boxH + 8 * s);
-      roundRect(ctx, lx, ly, lw, boxH, 22 * s);
-      ctx.fillStyle = i === 0 ? "rgba(255, 253, 248, 0.94)" : pal.bandeau;
-      ctx.fill();
-      ctx.fillStyle = i === 0 ? "#2D2527" : ink;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(line, lx + lw / 2, ly + boxH / 2 + 1 * s, lw - 24 * s);
-    });
-    curY += lines.length * (boxH + 8 * s) + 20 * s;
+    if (tAnim.titleText.trim()) {
+      const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 52) * s * tScale);
+      ctx.font = `600 ${headSize}px ${titleFont}`;
+      const lines = wrapTextLines(ctx, tAnim.titleText, maxW - 40 * s, 3);
+      const boxH = headSize * 1.32;
+      lines.forEach((line, i) => {
+        const lw = Math.min(maxW, ctx.measureText(line).width + 48 * s);
+        const lx = design.align === "center" ? anchorX - lw / 2 : anchorX;
+        const ly = curY + i * (boxH + 8 * s);
+        roundRect(ctx, lx, ly, lw, boxH, 22 * s);
+        ctx.fillStyle = i === 0 ? "rgba(255, 253, 248, 0.94)" : pal.bandeau;
+        ctx.fill();
+        ctx.fillStyle = i === 0 ? "#2D2527" : ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(line, lx + lw / 2, ly + boxH / 2 + 1 * s, lw - 24 * s);
+      });
+      curY += lines.length * (boxH + 8 * s) + 20 * s;
+    }
 
     if (tAnim.subtitleText.trim()) {
       ctx.save();
@@ -1087,8 +1110,8 @@ export function drawCreatorDesignToCanvas(
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, 56 * s, (isStory ? 104 : 68) * s, true);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, 56 * s, (isStory ? 104 : 68) * s, true, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 270 * s, (isStory ? 64 : 34) * s);
   }
@@ -1102,16 +1125,16 @@ export function drawCreatorDesignToCanvas(
 
     const pad = Math.round(50 * s);
     const gap = Math.round(22 * s);
-    const topSpace = design.showLogo ? Math.round(118 * s) : pad;
+    const topSpace = showBrand ? Math.round(118 * s) : pad;
     const textAreaH = Math.round((isStory ? 420 : isBanner ? 200 : 300) * s);
     const photoH = H - topSpace - textAreaH - pad;
     const w1 = Math.round((W - pad * 2 - gap) * 0.57);
     const w2 = W - pad * 2 - gap - w1;
 
-    drawCoverPhoto(ctx, images[0], pad, topSpace, w1, photoH, 24 * s, design, 0, animZoom);
+    drawCoverPhoto(ctx, images[0] || null, pad, topSpace, w1, photoH, 24 * s, design, 0, animZoom);
     drawCoverPhoto(
       ctx,
-      images[1] || images[0],
+      images[1] || null,
       pad + w1 + gap,
       topSpace + Math.round(photoH * 0.08),
       w2,
@@ -1123,12 +1146,14 @@ export function drawCreatorDesignToCanvas(
     );
 
     const textTop = topSpace + photoH + Math.round(32 * s);
-    ctx.strokeStyle = isDarkPal ? "rgba(255,253,248,0.22)" : "rgba(58,50,52,0.12)";
-    ctx.lineWidth = 1.5 * s;
-    ctx.beginPath();
-    ctx.moveTo(pad, textTop - 10 * s);
-    ctx.lineTo(W - pad, textTop - 10 * s);
-    ctx.stroke();
+    if (hasAnyText) {
+      ctx.strokeStyle = isDarkPal ? "rgba(255,253,248,0.22)" : "rgba(58,50,52,0.12)";
+      ctx.lineWidth = 1.5 * s;
+      ctx.beginPath();
+      ctx.moveTo(pad, textTop - 10 * s);
+      ctx.lineTo(W - pad, textTop - 10 * s);
+      ctx.stroke();
+    }
 
     ctx.save();
     ctx.globalAlpha = textFade;
@@ -1149,12 +1174,14 @@ export function drawCreatorDesignToCanvas(
       ty += 46 * s * tScale;
     }
 
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 68 : 52) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
-    lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
-    ty += lines.length * (headSize * 1.12) + 12 * s;
+    if (tAnim.titleText.trim()) {
+      const headSize = Math.round((design.fontStyle === "manuscrit" ? 68 : 52) * s * tScale);
+      ctx.font = `600 ${headSize}px ${titleFont}`;
+      ctx.fillStyle = ink;
+      const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
+      lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
+      ty += lines.length * (headSize * 1.12) + 12 * s;
+    }
 
     if (tAnim.subtitleText.trim()) {
       ctx.save();
@@ -1176,8 +1203,8 @@ export function drawCreatorDesignToCanvas(
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, pad, 74 * s, isDarkPal);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, pad, 74 * s, isDarkPal, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 280 * s, 38 * s);
   }
@@ -1192,7 +1219,7 @@ export function drawCreatorDesignToCanvas(
     const pad = Math.round(44 * s);
     const gap = Math.round(18 * s);
     const innerW = W - pad * 2;
-    const topY = design.showLogo ? Math.round(112 * s) : pad;
+    const topY = showBrand ? Math.round(112 * s) : pad;
     const availH = H - topY - pad;
     const topRowH = Math.round(availH * 0.56);
     const botRowH = availH - topRowH - gap;
@@ -1200,10 +1227,10 @@ export function drawCreatorDesignToCanvas(
     const wHero = Math.round((innerW - gap) * 0.62);
     const wSide = innerW - gap - wHero;
 
-    drawCoverPhoto(ctx, images[0], pad, topY, wHero, topRowH, 26 * s, design, 0, animZoom);
+    drawCoverPhoto(ctx, images[0] || null, pad, topY, wHero, topRowH, 26 * s, design, 0, animZoom);
     drawCoverPhoto(
       ctx,
-      images[1] || images[0],
+      images[1] || null,
       pad + wHero + gap,
       topY,
       wSide,
@@ -1220,7 +1247,7 @@ export function drawCreatorDesignToCanvas(
 
     drawCoverPhoto(
       ctx,
-      images[2] || images[1] || images[0],
+      images[2] || null,
       pad,
       botY,
       wBotPhoto,
@@ -1256,12 +1283,14 @@ export function drawCreatorDesignToCanvas(
       ty += 40 * s * tScale;
     }
 
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 56 : 44) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 3);
-    lines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (headSize * 1.14), maxW));
-    ty += lines.length * (headSize * 1.14) + 12 * s;
+    if (tAnim.titleText.trim()) {
+      const headSize = Math.round((design.fontStyle === "manuscrit" ? 56 : 44) * s * tScale);
+      ctx.font = `600 ${headSize}px ${titleFont}`;
+      ctx.fillStyle = ink;
+      const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 3);
+      lines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (headSize * 1.14), maxW));
+      ty += lines.length * (headSize * 1.14) + 12 * s;
+    }
 
     if (tAnim.subtitleText.trim()) {
       ctx.save();
@@ -1275,8 +1304,8 @@ export function drawCreatorDesignToCanvas(
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, pad, 74 * s, false);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, pad, 74 * s, false, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 270 * s, 36 * s);
   }
@@ -1344,12 +1373,14 @@ export function drawCreatorDesignToCanvas(
       ty += 48 * s * tScale;
     }
 
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 74 : 56) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
-    lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
-    ty += lines.length * (headSize * 1.12) + 12 * s;
+    if (tAnim.titleText.trim()) {
+      const headSize = Math.round((design.fontStyle === "manuscrit" ? 74 : 56) * s * tScale);
+      ctx.font = `600 ${headSize}px ${titleFont}`;
+      ctx.fillStyle = ink;
+      const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
+      lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
+      ty += lines.length * (headSize * 1.12) + 12 * s;
+    }
 
     if (tAnim.subtitleText.trim()) {
       ctx.save();
@@ -1371,8 +1402,8 @@ export function drawCreatorDesignToCanvas(
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, 56 * s, 72 * s, isDarkPal);
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, 56 * s, 72 * s, isDarkPal, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 280 * s, 38 * s);
   }
@@ -1405,59 +1436,65 @@ export function drawCreatorDesignToCanvas(
     const photoH = cardH - m * 2 - Math.round(88 * s);
     drawCoverPhoto(ctx, images[0], -cardW / 2 + m, -cardH / 2 + m, photoW, photoH, 6 * s, design, 0, animZoom);
 
-    ctx.fillStyle = "#4A3E42";
-    ctx.font = `600 ${Math.round(42 * s)}px Caveat, cursive`;
-    ctx.textAlign = "center";
-    ctx.fillText(design.kicker.trim() || "Fait main à l'atelier", 0, cardH / 2 - 32 * s, photoW);
-    ctx.restore();
-
-    ctx.save();
-    ctx.globalAlpha = textFade;
-    const maxW = W - 120 * s;
-    const anchorX = (design.align === "center" ? W / 2 : 76 * s) + dx;
-    let ty = cy + cardH / 2 + Math.round((isStory ? 96 : 64) * s) + dy;
-    if (animScale !== 1) {
-      ctx.translate(W / 2, ty + 48 * s);
-      ctx.scale(animScale, animScale);
-      ctx.translate(-W / 2, -(ty + 48 * s));
-    }
-    ctx.textAlign = design.align;
-
-    // Subtle accent bar
-    const rw = 52 * s;
-    ctx.fillStyle = accentLine;
-    roundRect(ctx, design.align === "center" ? anchorX - rw / 2 : anchorX, ty - 38 * s, rw, 4 * s, 2 * s);
-    ctx.fill();
-
-    const headSize = Math.round((design.fontStyle === "manuscrit" ? 74 : 54) * s * tScale);
-    ctx.font = `600 ${headSize}px ${titleFont}`;
-    ctx.fillStyle = ink;
-    const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
-    lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
-    ty += lines.length * (headSize * 1.12) + 12 * s;
-
-    if (tAnim.subtitleText.trim()) {
-      ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      const subSize = Math.round(24 * s * tScale);
-      ctx.font = `400 ${subSize}px ${bodyFont}`;
-      ctx.fillStyle = mutedInk;
-      const subLines = wrapTextLines(ctx, tAnim.subtitleText, maxW, 2);
-      subLines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (subSize * 1.35), maxW));
-      ty += subLines.length * (subSize * 1.35) + 18 * s;
-      ctx.restore();
-    }
-
-    if (design.cta.trim()) {
-      ctx.save();
-      ctx.globalAlpha = textFade * subFade;
-      drawRefinedCta(ctx, design.cta, anchorX, ty, design.align, isDarkPal, s, maxW);
-      ctx.restore();
+    if (design.kicker.trim()) {
+      ctx.fillStyle = "#4A3E42";
+      ctx.font = `600 ${Math.round(42 * s)}px Caveat, cursive`;
+      ctx.textAlign = "center";
+      ctx.fillText(design.kicker.trim(), 0, cardH / 2 - 32 * s, photoW);
     }
     ctx.restore();
 
-    if (design.showLogo) {
-      drawSubtleWatermark(ctx, W, 56 * s, 72 * s, isDarkPal);
+    if (design.title.trim() || design.subtitle.trim() || design.cta.trim()) {
+      ctx.save();
+      ctx.globalAlpha = textFade;
+      const maxW = W - 120 * s;
+      const anchorX = (design.align === "center" ? W / 2 : 76 * s) + dx;
+      let ty = cy + cardH / 2 + Math.round((isStory ? 96 : 64) * s) + dy;
+      if (animScale !== 1) {
+        ctx.translate(W / 2, ty + 48 * s);
+        ctx.scale(animScale, animScale);
+        ctx.translate(-W / 2, -(ty + 48 * s));
+      }
+      ctx.textAlign = design.align;
+
+      // Subtle accent bar
+      const rw = 52 * s;
+      ctx.fillStyle = accentLine;
+      roundRect(ctx, design.align === "center" ? anchorX - rw / 2 : anchorX, ty - 38 * s, rw, 4 * s, 2 * s);
+      ctx.fill();
+
+      if (tAnim.titleText.trim()) {
+        const headSize = Math.round((design.fontStyle === "manuscrit" ? 74 : 54) * s * tScale);
+        ctx.font = `600 ${headSize}px ${titleFont}`;
+        ctx.fillStyle = ink;
+        const lines = wrapTextLines(ctx, tAnim.titleText, maxW, 2);
+        lines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (headSize * 1.12), maxW));
+        ty += lines.length * (headSize * 1.12) + 12 * s;
+      }
+
+      if (tAnim.subtitleText.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        const subSize = Math.round(24 * s * tScale);
+        ctx.font = `400 ${subSize}px ${bodyFont}`;
+        ctx.fillStyle = mutedInk;
+        const subLines = wrapTextLines(ctx, tAnim.subtitleText, maxW, 2);
+        subLines.forEach((line, i) => ctx.fillText(line, anchorX, ty + i * (subSize * 1.35), maxW));
+        ty += subLines.length * (subSize * 1.35) + 18 * s;
+        ctx.restore();
+      }
+
+      if (design.cta.trim()) {
+        ctx.save();
+        ctx.globalAlpha = textFade * subFade;
+        drawRefinedCta(ctx, design.cta, anchorX, ty, design.align, isDarkPal, s, maxW);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    if (showBrand) {
+      drawSubtleWatermark(ctx, W, 56 * s, 72 * s, isDarkPal, "left", brandLabel);
     }
     drawModernBadge(ctx, W, H, design, W - 280 * s, 38 * s);
   }
