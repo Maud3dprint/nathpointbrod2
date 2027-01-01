@@ -462,3 +462,239 @@ export function runFreeLocalStudioAssistant(
     offlineFallback: true,
   };
 }
+
+/**
+ * 100% Free Always-Connected Live Publication Editor fallback.
+ * Inspects Nathalie's currently open publication and applies direct surgical edits
+ * (background swaps, text size, transparent text, text color, deletions, fonts, filters, prices).
+ */
+export function runFreeLocalLiveStudioEdit(
+  message: string,
+  currentDesign: {
+    textScale?: number;
+    hideCardBg?: boolean;
+    title?: string;
+    hasPhoto?: boolean;
+  } | null
+): {
+  reply: string;
+  patch: Record<string, unknown>;
+  photoEdit: {
+    action: "replace_background" | "remove_background";
+    scene: PhotoBgSceneId;
+    sparkles?: boolean;
+  } | null;
+  ideas: string[];
+} {
+  const n = norm(message);
+  const patch: Record<string, unknown> = {};
+  const actions: string[] = [];
+  const curScale = typeof currentDesign?.textScale === "number" ? currentDesign.textScale : 1;
+
+  // 1. Background removal / replacement on the live photo
+  const bgEdit = detectPhotoBgScene(message);
+  if (bgEdit) {
+    if (currentDesign && currentDesign.hasPhoto === false) {
+      return {
+        reply:
+          "Je vois votre publication en cours, mais il n'y a pas encore de photo dessus ☺ Ajoutez d'abord une photo dans l'onglet « Médias », puis redemandez-moi le décor !",
+        patch: {},
+        photoEdit: null,
+        ideas: [],
+      };
+    }
+    actions.push("j'ai changé le fond de votre photo");
+  }
+
+  // 2. Text size up / down
+  if (/(agrandi|augmente|plus grand|plus gros|grossi).*(texte|ecriture|police|titre|lettre)/.test(n) || /(texte|ecriture|police|titre).*(plus grand|plus gros|agrandi|augmente)/.test(n)) {
+    const nextScale = Math.min(1.8, Math.round((curScale + 0.2) * 100) / 100);
+    patch.textScale = nextScale;
+    actions.push(`j'ai agrandi l'écriture (${Math.round(nextScale * 100)} %)`);
+  } else if (/(redui|baisse|diminue|plus petit|rapetiss).*(texte|ecriture|police|titre|lettre)/.test(n) || /(texte|ecriture|police|titre).*(plus petit|redui|baisse)/.test(n)) {
+    const nextScale = Math.max(0.6, Math.round((curScale - 0.2) * 100) / 100);
+    patch.textScale = nextScale;
+    actions.push(`j'ai réduit l'écriture (${Math.round(nextScale * 100)} %)`);
+  } else if (/(taille normale).*(texte|ecriture|police)/.test(n)) {
+    patch.textScale = 1;
+    actions.push("j'ai remis l'écriture à sa taille normale");
+  }
+
+  // 3. Transparent text (sans fond) vs with background card
+  if (/(sans fond|direct sur la photo|retire l encadre|enleve l encadre|supprime l encadre|pas de fond|enleve le fond blanc|retire le fond blanc)/.test(n)) {
+    patch.hideCardBg = true;
+    actions.push("j'ai mis le texte sans fond directement sur la photo");
+  } else if (/(remet.*fond|avec fond|avec encadre|remet.*encadre)/.test(n)) {
+    patch.hideCardBg = false;
+    actions.push("j'ai remis l'encadré derrière le texte");
+  }
+
+  // 4. Text color
+  if (/(texte|ecriture|titre|lettre).*(blanc|blanche)/.test(n) || /(en blanc)/.test(n)) {
+    patch.textColor = "#FFFFFF";
+    actions.push("j'ai passé l'écriture en blanc");
+  } else if (/(texte|ecriture|titre|lettre).*(noir|fonce)/.test(n) || /(en noir)/.test(n)) {
+    patch.textColor = "#2D2527";
+    actions.push("j'ai passé l'écriture en noir doux");
+  } else if (/(texte|ecriture|titre|lettre).*(bordeaux|rouge)/.test(n) || /(en bordeaux)/.test(n)) {
+    patch.textColor = "#6D071A";
+    actions.push("j'ai passé l'écriture en bordeaux");
+  } else if (/(texte|ecriture|titre|lettre).*(dore|or|creme|jaune)/.test(n)) {
+    patch.textColor = "#FDF3C7";
+    actions.push("j'ai passé l'écriture en crème doré");
+  } else if (/(texte|ecriture|titre|lettre).*(rose)/.test(n)) {
+    patch.textColor = "#F8BBD0";
+    actions.push("j'ai passé l'écriture en rose clair");
+  }
+
+  // 5. Targeted deletions
+  if (/(supprim|enlev|effac|retir).*(tout.*texte|tous.*texte)/.test(n)) {
+    patch.showLogo = false;
+    patch.brandText = "";
+    patch.kicker = "";
+    patch.title = "";
+    patch.subtitle = "";
+    patch.badge = "";
+    patch.cta = "";
+    actions.push("j'ai effacé tous les textes de la publication");
+  } else {
+    if (/(supprim|enlev|effac|retir).*(etiquette|piece unique|badge|prix)/.test(n)) {
+      patch.badge = "";
+      actions.push("j'ai supprimé l'étiquette");
+    }
+    if (/(supprim|enlev|effac|retir).*(signature|logo|nath point brod)/.test(n)) {
+      patch.showLogo = false;
+      patch.brandText = "";
+      actions.push("j'ai supprimé la signature en haut");
+    }
+    if (/(supprim|enlev|effac|retir).*(sous[\s-]?titre)/.test(n)) {
+      patch.subtitle = "";
+      actions.push("j'ai supprimé le sous-titre");
+    } else if (/(supprim|enlev|effac|retir).*(titre)/.test(n)) {
+      patch.title = "";
+      actions.push("j'ai supprimé le titre");
+    }
+    if (/(supprim|enlev|effac|retir).*(site|lien|bouton|nathpointbrod)/.test(n)) {
+      patch.cta = "";
+      actions.push("j'ai supprimé le bouton du bas");
+    }
+    if (/(supprim|enlev|effac|retir).*(petite phrase|nouveaute|sur[\s-]?titre)/.test(n)) {
+      patch.kicker = "";
+      actions.push("j'ai supprimé la petite phrase du haut");
+    }
+  }
+  if (/(supprim|enlev|effac|retir).*(la photo|photo)/.test(n) && !bgEdit) {
+    patch.clearPhoto = true;
+    actions.push("j'ai retiré la photo");
+  }
+  if (/(supprim|enlev|effac|retir).*(autocollant|sticker|deco)/.test(n)) {
+    patch.clearAccessories = true;
+    actions.push("j'ai supprimé les autocollants");
+  }
+
+  // 6. Font style & alignment
+  if (/(manuscrit|attache|calligraphie)/.test(n)) {
+    patch.fontStyle = "manuscrit";
+    actions.push("j'ai mis l'écriture manuscrite");
+  } else if (/(police moderne|ecriture moderne)/.test(n)) {
+    patch.fontStyle = "moderne";
+    actions.push("j'ai mis l'écriture moderne");
+  } else if (/(editorial|classique|serif)/.test(n)) {
+    patch.fontStyle = "editorial";
+    actions.push("j'ai mis l'écriture éditoriale");
+  }
+  if (/(centre|au milieu)/.test(n) && /(texte|titre|ecriture)/.test(n)) {
+    patch.align = "center";
+    actions.push("j'ai centré le texte");
+  } else if (/(a gauche)/.test(n) && /(texte|titre|ecriture)/.test(n)) {
+    patch.align = "left";
+    actions.push("j'ai aligné le texte à gauche");
+  }
+
+  // 7. Photo filters
+  if (/(noir et blanc|noir & blanc)/.test(n)) {
+    patch.filterId = "editorial_nb";
+    actions.push("j'ai appliqué le filtre Noir & Blanc");
+  } else if (/(plus lumineu|eclairci|lumiere douce)/.test(n)) {
+    patch.filterId = "lumiere";
+    actions.push("j'ai éclairci la photo");
+  } else if (/(soleil|plus chaud)/.test(n)) {
+    patch.filterId = "or";
+    actions.push("j'ai réchauffé la lumière de la photo");
+  } else if (/(rose pastel)/.test(n)) {
+    patch.filterId = "douceur";
+    actions.push("j'ai appliqué le filtre Rosé pastel");
+  }
+
+  // 8. Price / badge extraction
+  const priceMatch = message.match(/(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?)/i);
+  if (priceMatch) {
+    patch.badge = `${priceMatch[1]} €`;
+    actions.push(`j'ai mis l'étiquette à ${priceMatch[1]} €`);
+  }
+
+  // 9. Explicit new title ("change le titre en/par/pour ...")
+  const titleMatch = message.match(
+    /(?:titre|ecris|mets)\s+(?:en|par|pour|:)?\s*[«"']?([^»"'\n]{3,65})[»"']?/i
+  );
+  if (
+    titleMatch &&
+    /(titre|ecris)/.test(n) &&
+    !/(taille|plus grand|plus petit|couleur|blanc|noir|bordeaux|rose|sans fond|supprim|enlev)/.test(n)
+  ) {
+    const cleanTitle = titleMatch[1].trim();
+    if (cleanTitle.length >= 2) {
+      patch.title = cleanTitle;
+      actions.push(`j'ai mis le titre « ${cleanTitle} »`);
+    }
+  }
+
+  // 10. Palette change if explicitly asked
+  if (!patch.textColor && /(ambiance|palette|couleur|theme)/.test(n)) {
+    if (/rose/.test(n)) {
+      patch.palette = "rose";
+      actions.push("j'ai passé l'ambiance en Rose poudré");
+    } else if (/jaune|soleil/.test(n)) {
+      patch.palette = "jaune";
+      actions.push("j'ai passé l'ambiance en Jaune doux");
+    } else if (/bordeaux/.test(n)) {
+      patch.palette = "bordeaux";
+      actions.push("j'ai passé l'ambiance en Bordeaux");
+    } else if (/vert|sauge|sapin/.test(n)) {
+      patch.palette = "sapin";
+      actions.push("j'ai passé l'ambiance en Sauge atelier");
+    } else if (/bleu/.test(n)) {
+      patch.palette = "bleu";
+      actions.push("j'ai passé l'ambiance en Bleu brume");
+    } else if (/creme|beige/.test(n)) {
+      patch.palette = "creme";
+      actions.push("j'ai passé l'ambiance en Crème lin");
+    }
+  }
+
+  if (actions.length > 0 || bgEdit) {
+    const summary = actions.length > 0 ? actions.join(", ") : "j'ai mis à jour votre publication";
+    return {
+      reply: `C'est fait sur votre publication en cours ☺ ${summary.charAt(0).toUpperCase() + summary.slice(1)}.`,
+      patch,
+      photoEdit: bgEdit,
+      ideas: [],
+    };
+  }
+
+  // Default fallback if she asked for a fresh title/rewrite on her current publication
+  const fallback = runFreeLocalStudioAssistant(message, Boolean(currentDesign?.hasPhoto));
+  if (fallback.creative) {
+    if (fallback.creative.titre) patch.title = fallback.creative.titre;
+    if (fallback.creative.texte) patch.subtitle = fallback.creative.texte;
+    if (fallback.creative.badgeText) patch.badge = fallback.creative.badgeText;
+    if (fallback.creative.caption) patch.caption = fallback.creative.caption;
+  }
+  return {
+    reply:
+      "J'ai mis à jour votre publication en cours ☺ Dites-moi si vous voulez agrandir le texte, le mettre sans fond, changer le décor photo ou ajuster une phrase !",
+    patch,
+    photoEdit: fallback.photoEdit,
+    ideas: [],
+  };
+}

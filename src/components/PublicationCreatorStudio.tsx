@@ -97,7 +97,15 @@ import {
   getBuiltinMusicUrl,
 } from "../utils/studioVideoMusic";
 import { fetchAiWithRetry } from "../utils/apiBase";
-import { runFreeLocalStudioAssistant } from "../utils/freeLocalAssistant";
+import { runFreeLocalLiveStudioEdit } from "../utils/freeLocalAssistant";
+import {
+  buildPhotoCustomOpts,
+  clampTextScale,
+  registerLiveStudioController,
+  type LiveStudioPatch,
+  type LiveStudioPhotoEdit,
+  type LiveStudioSnapshot,
+} from "../utils/studioLiveBridge";
 import {
   SavedPublicationDraft,
   deletePublicationDraft,
@@ -1312,7 +1320,8 @@ export default function PublicationCreatorStudio({
   const applyFreePhotoBackground = async (
     scene: PhotoBgSceneId,
     custom?: PhotoBgCustomOptions,
-    slotOverride?: number
+    slotOverride?: number,
+    onProgressExtra?: (pct: number, label: string) => void
   ) => {
     const targetSlot =
       typeof slotOverride === "number"
@@ -1334,12 +1343,16 @@ export default function PublicationCreatorStudio({
     }
 
     setBgProgress({ pct: 5, label: "Préparation du détourage IA gratuit…" });
+    onProgressExtra?.(5, "Préparation du détourage IA gratuit…");
     try {
       const retouchedUrl = await replacePhotoBackgroundFree(
         sourcePhoto,
         scene,
         custom,
-        (pct, label) => setBgProgress({ pct, label })
+        (pct, label) => {
+          setBgProgress({ pct, label });
+          onProgressExtra?.(pct, label);
+        }
       );
 
       updateDesign((prev) => {
@@ -1381,21 +1394,155 @@ export default function PublicationCreatorStudio({
     notify("Photo d'origine restaurée ✓");
   };
 
-  // Free AI Assistant (gemini-helium + free neural photo background engine)
+  const captureLiveCanvasDataUrl = (): string | null => {
+    try {
+      if (!canvasRef.current) return null;
+      return canvasRef.current.toDataURL("image/jpeg", 0.78);
+    } catch {
+      return null;
+    }
+  };
+
+  const buildLiveSnapshot = (): LiveStudioSnapshot => {
+    const rawPhotoUrls =
+      mode === "reel"
+        ? clips.filter((c) => c.thumbUrl).slice(0, 2).map((c) => c.thumbUrl)
+        : design.photos.filter((p): p is string => Boolean(p)).slice(0, 2);
+    const hasPhoto = rawPhotoUrls.length > 0;
+    return {
+      mode,
+      hasPhoto,
+      canvasScreenshotDataUrl: captureLiveCanvasDataUrl(),
+      rawPhotoUrls,
+      designSummary: {
+        mode,
+        format: design.format,
+        templateId: design.templateId,
+        palette: design.palette,
+        fontStyle: design.fontStyle,
+        align: design.align,
+        kicker: design.kicker,
+        title: design.title,
+        subtitle: design.subtitle,
+        badge: design.badge,
+        cta: design.cta,
+        showLogo: design.showLogo,
+        brandText: design.brandText ?? "Nath Point Brod",
+        hideCardBg: Boolean(design.hideCardBg),
+        textColor: design.textColor || "auto",
+        textScale: design.textScale,
+        filterId: design.filterId,
+        hasPhoto,
+        accessoriesCount: design.accessories?.length || 0,
+        accessoriesTexts: (design.accessories || [])
+          .map((a) => a.customText?.trim())
+          .filter((x): x is string => Boolean(x)),
+      },
+    };
+  };
+
+  const applyAiPatchToDesign = (rawPatch?: LiveStudioPatch | null) => {
+    if (!rawPatch || Object.keys(rawPatch).length === 0) return;
+    const { clearPhoto, clearAccessories, textScaleDelta, ...rest } = rawPatch;
+    updateDesign((prev) => {
+      const next: CreatorDesignState = { ...prev, ...rest };
+      if (typeof rest.textScale === "number") {
+        next.textScale = clampTextScale(rest.textScale);
+      } else if (typeof textScaleDelta === "number") {
+        next.textScale = clampTextScale(prev.textScale + textScaleDelta);
+      }
+      if (clearPhoto) {
+        const nextPhotos = [...prev.photos];
+        nextPhotos[activeSlot] = null;
+        next.photos = nextPhotos;
+        delete originalSlotPhotosRef.current[activeSlot];
+      }
+      if (clearAccessories) {
+        next.accessories = [];
+      }
+      return next;
+    });
+    if (clearAccessories) setSelectedAccessoryId(null);
+  };
+
+  // Keep fresh refs so the live bridge controller never captures stale React state
+  const liveBridgeHandlersRef = useRef({
+    getSnapshot: buildLiveSnapshot,
+    applyLiveEdit: async (
+      patch?: LiveStudioPatch | null,
+      photoEdit?: LiveStudioPhotoEdit | null,
+      onProgress?: (pct: number, label: string) => void
+    ) => {
+      applyAiPatchToDesign(patch);
+      let appliedBg = false;
+      if (photoEdit && mode === "photo") {
+        appliedBg = await applyFreePhotoBackground(
+          photoEdit.scene || "studio_blanc",
+          buildPhotoCustomOpts(photoEdit),
+          undefined,
+          onProgress
+        );
+      }
+      await new Promise((r) => setTimeout(r, 120));
+      return { updatedScreenshot: captureLiveCanvasDataUrl(), appliedBg };
+    },
+  });
+  liveBridgeHandlersRef.current = {
+    getSnapshot: buildLiveSnapshot,
+    applyLiveEdit: async (
+      patch?: LiveStudioPatch | null,
+      photoEdit?: LiveStudioPhotoEdit | null,
+      onProgress?: (pct: number, label: string) => void
+    ) => {
+      applyAiPatchToDesign(patch);
+      let appliedBg = false;
+      if (photoEdit && mode === "photo") {
+        appliedBg = await applyFreePhotoBackground(
+          photoEdit.scene || "studio_blanc",
+          buildPhotoCustomOpts(photoEdit),
+          undefined,
+          onProgress
+        );
+      }
+      await new Promise((r) => setTimeout(r, 120));
+      return { updatedScreenshot: captureLiveCanvasDataUrl(), appliedBg };
+    },
+  };
+
+  useEffect(() => {
+    if (studioView !== "editor") {
+      registerLiveStudioController(null);
+      return;
+    }
+    registerLiveStudioController({
+      getSnapshot: () => liveBridgeHandlersRef.current.getSnapshot(),
+      applyLiveEdit: (patch, photoEdit, onProgress) =>
+        liveBridgeHandlersRef.current.applyLiveEdit(patch, photoEdit, onProgress),
+    });
+    return () => registerLiveStudioController(null);
+  }, [studioView]);
+
+  // Free AI Assistant (gemini-helium + live screen snapshot + free neural photo background engine)
   const runAiAssist = async (promptOverride?: string) => {
     const finalPrompt = (promptOverride ?? aiPrompt).trim();
     if (!finalPrompt || aiLoading) return;
     setAiLoading(true);
     try {
-      const photoSources =
-        mode === "reel"
-          ? clips.filter((c) => c.thumbUrl).slice(0, 2).map((c) => c.thumbUrl)
-          : design.photos.filter((p): p is string => Boolean(p)).slice(0, 2);
+      const snap = buildLiveSnapshot();
+
+      let screenSnapshot: { base64: string; mimeType: string } | undefined;
+      if (snap.canvasScreenshotDataUrl) {
+        try {
+          screenSnapshot = await makeAiThumbnailBase64(snap.canvasScreenshotDataUrl, 520);
+        } catch {
+          // ignore
+        }
+      }
 
       const thumbs: Array<{ base64: string; mimeType: string }> = [];
-      for (const src of photoSources) {
+      for (const src of snap.rawPhotoUrls.slice(0, 1)) {
         try {
-          thumbs.push(await makeAiThumbnailBase64(src, 560));
+          thumbs.push(await makeAiThumbnailBase64(src, 480));
         } catch {
           // skip
         }
@@ -1410,15 +1557,8 @@ export default function PublicationCreatorStudio({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               prompt: finalPrompt,
-              currentDesign: {
-                mode,
-                format: design.format,
-                templateId: design.templateId,
-                palette: design.palette,
-                title: design.title,
-                subtitle: design.subtitle,
-                badge: design.badge,
-              },
+              currentDesign: snap.designSummary,
+              screenSnapshot,
               images: thumbs,
               marches: marchesAVenir.slice(0, 2),
             }),
@@ -1433,31 +1573,11 @@ export default function PublicationCreatorStudio({
 
       // 100% Free Always-Connected local fallback if server is busy/offline/quota-limited
       if (!data) {
-        const localRes = runFreeLocalStudioAssistant(finalPrompt, photoSources.length > 0);
-        const localPatch: Partial<CreatorDesignState> = {};
-        if (localRes.creative) {
-          if (localRes.creative.palette) localPatch.palette = localRes.creative.palette;
-          if (localRes.creative.titre) localPatch.title = localRes.creative.titre;
-          if (localRes.creative.texte) localPatch.subtitle = localRes.creative.texte;
-          if (localRes.creative.badgeText) localPatch.badge = localRes.creative.badgeText;
-          if (localRes.creative.cta) localPatch.cta = localRes.creative.cta;
-          if (localRes.creative.caption) localPatch.caption = localRes.creative.caption;
-        }
-        data = {
-          reply: localRes.reply,
-          patch: localPatch,
-          photoEdit: localRes.photoEdit,
-          ideas: [],
-        };
+        data = runFreeLocalLiveStudioEdit(finalPrompt, snap.designSummary);
       }
 
       if (data.patch && Object.keys(data.patch).length > 0) {
-        updateDesign((prev) => ({
-          ...prev,
-          ...data.patch,
-          textOffsetX: 0,
-          textOffsetY: 0,
-        }));
+        applyAiPatchToDesign(data.patch as LiveStudioPatch);
       }
 
       // If the AI detected a real photo background removal/replacement request -> run the FREE neural cutout & scene compositor!
@@ -1476,14 +1596,17 @@ export default function PublicationCreatorStudio({
         );
         await applyFreePhotoBackground(sceneId, customOpts);
       } else {
-        setAiReply(data.reply || "C'est prêt !");
-        notify("Proposition IA appliquée ✓");
+        setAiReply(data.reply || "C'est modifié directement sur votre publication ✓");
+        notify("Modification IA appliquée ✓");
       }
 
       setAiIdeas(Array.isArray(data.ideas) ? data.ideas : []);
       if (!promptOverride) setAiPrompt("");
     } catch {
-      const localRes = runFreeLocalStudioAssistant(finalPrompt, design.photos.some(Boolean));
+      const localRes = runFreeLocalLiveStudioEdit(finalPrompt, buildLiveSnapshot().designSummary);
+      if (localRes.patch && Object.keys(localRes.patch).length > 0) {
+        applyAiPatchToDesign(localRes.patch as LiveStudioPatch);
+      }
       setAiReply(localRes.reply);
     } finally {
       setAiLoading(false);
@@ -2333,31 +2456,66 @@ export default function PublicationCreatorStudio({
                         </div>
                       </div>
 
-                      {/* Couleur d'écriture rapide */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold text-[#6B5E62]">Couleur :</span>
-                        {CREATOR_TEXT_COLORS.map((col) => {
-                          const activeCol = (design.textColor || "auto") === col.id;
-                          return (
-                            <button
-                              key={col.id}
-                              type="button"
-                              onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
-                              title={col.name}
-                              className={`w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
-                                activeCol ? "border-[#6D071A] scale-110" : "border-black/20"
-                              }`}
-                              style={{ background: col.swatch }}
-                            >
-                              {activeCol && (
-                                <Check
-                                  size={11}
-                                  color={col.dark ? "#FFFDF8" : "#2D2527"}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
+                      {/* Couleur & Taille d'écriture rapide */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-bold text-[#6B5E62]">Couleur :</span>
+                          {CREATOR_TEXT_COLORS.map((col) => {
+                            const activeCol = (design.textColor || "auto") === col.id;
+                            return (
+                              <button
+                                key={col.id}
+                                type="button"
+                                onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
+                                title={col.name}
+                                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
+                                  activeCol ? "border-[#6D071A] scale-110" : "border-black/20"
+                                }`}
+                                style={{ background: col.swatch }}
+                              >
+                                {activeCol && (
+                                  <Check
+                                    size={11}
+                                    color={col.dark ? "#FFFDF8" : "#2D2527"}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] font-bold text-[#6B5E62]">Taille :</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDesign((p) => ({
+                                ...p,
+                                textScale: clampTextScale(p.textScale - 0.1),
+                              }))
+                            }
+                            title="Réduire la taille de l'écriture"
+                            className="h-7 px-2 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[11px] font-bold hover:bg-[#EAE0D6] cursor-pointer"
+                          >
+                            A-
+                          </button>
+                          <span className="text-[10px] font-bold text-[#2D2527] tabular-nums min-w-[34px] text-center">
+                            {Math.round(design.textScale * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDesign((p) => ({
+                                ...p,
+                                textScale: clampTextScale(p.textScale + 0.1),
+                              }))
+                            }
+                            title="Augmenter la taille de l'écriture"
+                            className="h-7 px-2 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[11px] font-bold hover:bg-[#EAE0D6] cursor-pointer"
+                          >
+                            A+
+                          </button>
+                        </div>
                       </div>
 
                       {/* Petite phrase (ex: NOUVEAUTÉ · PIÈCE UNIQUE) */}
@@ -2474,7 +2632,31 @@ export default function PublicationCreatorStudio({
                         <span className="text-[11px] font-bold text-[#2D2527]">
                           Autocollant (glissez-le sur la photo)
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedAccessory({
+                                scale: Math.max(0.55, +(selectedAccessory.scale - 0.15).toFixed(2)),
+                              })
+                            }
+                            title="Réduire la taille"
+                            className="px-2 py-1 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[10px] font-bold hover:bg-[#EAE0D6] cursor-pointer"
+                          >
+                            A-
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedAccessory({
+                                scale: Math.min(2.2, +(selectedAccessory.scale + 0.15).toFixed(2)),
+                              })
+                            }
+                            title="Agrandir la taille"
+                            className="px-2 py-1 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[10px] font-bold hover:bg-[#EAE0D6] cursor-pointer"
+                          >
+                            A+
+                          </button>
                           {selectedAccessory.kind === "texte_libre" && (
                             <button
                               type="button"
@@ -3244,45 +3426,107 @@ export default function PublicationCreatorStudio({
                   </div>
                 </div>
 
-                {/* Sans fond (texte directement sur la photo) + Couleur du texte */}
-                <div className="rounded-2xl bg-[#FFFDF8] border border-[#EFE3DA] p-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                      design.hideCardBg
-                        ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
-                        : "bg-white text-[#2D2527] border-[#E5DBD1] hover:border-[#2D2527]"
-                    }`}
-                  >
-                    {design.hideCardBg
-                      ? "✓ Texte sans fond (direct sur photo)"
-                      : "Écrire sans fond (direct sur la photo)"}
-                  </button>
+                {/* Sans fond (texte directement sur la photo) + Couleur & Taille d'écriture */}
+                <div className="rounded-2xl bg-[#FFFDF8] border border-[#EFE3DA] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        design.hideCardBg
+                          ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                          : "bg-white text-[#2D2527] border-[#E5DBD1] hover:border-[#2D2527]"
+                      }`}
+                    >
+                      {design.hideCardBg
+                        ? "✓ Texte sans fond (direct sur photo)"
+                        : "Écrire sans fond (direct sur la photo)"}
+                    </button>
 
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold text-[#6B5E62]">Couleur texte :</span>
-                    {CREATOR_TEXT_COLORS.map((col) => {
-                      const activeCol = (design.textColor || "auto") === col.id;
-                      return (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
-                          title={col.name}
-                          className={`w-7 h-7 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
-                            activeCol
-                              ? "border-[#6D071A] scale-110 ring-2 ring-[#6D071A]/20"
-                              : "border-black/20"
-                          }`}
-                          style={{ background: col.swatch }}
-                        >
-                          {activeCol && (
-                            <Check size={12} color={col.dark ? "#FFFDF8" : "#2D2527"} />
-                          )}
-                        </button>
-                      );
-                    })}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-bold text-[#6B5E62]">Couleur texte :</span>
+                      {CREATOR_TEXT_COLORS.map((col) => {
+                        const activeCol = (design.textColor || "auto") === col.id;
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
+                            title={col.name}
+                            className={`w-7 h-7 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
+                              activeCol
+                                ? "border-[#6D071A] scale-110 ring-2 ring-[#6D071A]/20"
+                                : "border-black/20"
+                            }`}
+                            style={{ background: col.swatch }}
+                          >
+                            {activeCol && (
+                              <Check size={12} color={col.dark ? "#FFFDF8" : "#2D2527"} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Taille de l'écriture (A- / curseur / A+) */}
+                  <div className="pt-2 border-t border-[#F3EBE4] flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-[#2D2527] shrink-0">
+                      Taille de l&apos;écriture :
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDesign((p) => ({
+                          ...p,
+                          textScale: clampTextScale(p.textScale - 0.1),
+                        }))
+                      }
+                      className="min-h-[34px] px-3 rounded-xl bg-white border border-[#E5DBD1] text-xs font-bold text-[#2D2527] hover:border-[#2D2527] cursor-pointer"
+                      title="Baisser la taille de l'écriture"
+                    >
+                      A-
+                    </button>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.8}
+                      step={0.05}
+                      value={design.textScale}
+                      onChange={(e) =>
+                        updateDesign(
+                          (p) => ({ ...p, textScale: clampTextScale(Number(e.target.value)) }),
+                          false
+                        )
+                      }
+                      aria-label="Taille de l'écriture"
+                      className="flex-1 min-w-[90px] accent-[#2D2527] cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDesign((p) => ({
+                          ...p,
+                          textScale: clampTextScale(p.textScale + 0.1),
+                        }))
+                      }
+                      className="min-h-[34px] px-3 rounded-xl bg-white border border-[#E5DBD1] text-xs font-bold text-[#2D2527] hover:border-[#2D2527] cursor-pointer"
+                      title="Augmenter la taille de l'écriture"
+                    >
+                      A+
+                    </button>
+                    <span className="text-xs font-bold text-[#2D2527] tabular-nums min-w-[42px] text-right">
+                      {Math.round(design.textScale * 100)} %
+                    </span>
+                    {Math.abs(design.textScale - 1) > 0.02 && (
+                      <button
+                        type="button"
+                        onClick={() => updateDesign((p) => ({ ...p, textScale: 1 }))}
+                        className="text-[11px] font-semibold text-[#6B5E62] underline cursor-pointer"
+                      >
+                        100%
+                      </button>
+                    )}
                   </div>
                 </div>
 

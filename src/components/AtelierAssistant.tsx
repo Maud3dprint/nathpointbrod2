@@ -26,8 +26,15 @@ import {
 import { fetchAiWithRetry } from "../utils/apiBase";
 import {
   runFreeLocalGuideAssistant,
+  runFreeLocalLiveStudioEdit,
   runFreeLocalStudioAssistant,
 } from "../utils/freeLocalAssistant";
+import {
+  getLiveStudioController,
+  subscribeLiveStudio,
+  type LiveStudioPatch,
+  type LiveStudioPhotoEdit,
+} from "../utils/studioLiveBridge";
 import {
   PhotoBgCustomOptions,
   PhotoBgSceneId,
@@ -133,11 +140,19 @@ const SUGGESTIONS_GUIDE = [
 ];
 
 const SUGGESTIONS_STUDIO = [
-  "Enlève le fond de ma photo et mets une nuit étoilée",
+  "Enlève le fond et mets une cuisine lumineuse",
   "Mets un fond bois atelier sur ma photo",
   "Fais une publication rose avec mes photos",
   "Crée une vidéo Reel avec musique Pop",
   "Donne-moi 3 idées de posts cette semaine",
+];
+
+const SUGGESTIONS_STUDIO_LIVE = [
+  "Enlève le fond de ma photo et mets une cuisine",
+  "Mets le texte sans fond en blanc et plus grand",
+  "Supprime l'étiquette Pièce unique et la signature",
+  "Propose un plus joli titre pour cette photo",
+  "Réduis un peu la taille de l'écriture",
 ];
 
 interface SpeechRecognitionLike {
@@ -221,9 +236,52 @@ export default function AtelierAssistant({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
+  const [liveStudioActive, setLiveStudioActive] = useState<boolean>(() =>
+    Boolean(getLiveStudioController())
+  );
+  const [editLivePublication, setEditLivePublication] = useState<boolean>(true);
+  const [liveThumb, setLiveThumb] = useState<string | null>(null);
+
   const vocalDispo = Boolean(getSpeechRecognitionCtor());
   const customActif = hasCustomAppearancePrefs(prefs);
-  const suggestions = assistantMode === "guide" ? SUGGESTIONS_GUIDE : SUGGESTIONS_STUDIO;
+  const suggestions =
+    assistantMode === "guide"
+      ? SUGGESTIONS_GUIDE
+      : liveStudioActive && editLivePublication
+      ? SUGGESTIONS_STUDIO_LIVE
+      : SUGGESTIONS_STUDIO;
+
+  useEffect(() => {
+    const sync = () => {
+      const ctrl = getLiveStudioController();
+      setLiveStudioActive(Boolean(ctrl));
+      if (ctrl) {
+        try {
+          setLiveThumb(ctrl.getSnapshot().canvasScreenshotDataUrl);
+        } catch {
+          setLiveThumb(null);
+        }
+      } else {
+        setLiveThumb(null);
+      }
+    };
+    sync();
+    return subscribeLiveStudio(sync);
+  }, []);
+
+  useEffect(() => {
+    if (!ouvert) return;
+    const ctrl = getLiveStudioController();
+    if (ctrl) {
+      setLiveStudioActive(true);
+      setAssistantMode("studio");
+      try {
+        setLiveThumb(ctrl.getSnapshot().canvasScreenshotDataUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }, [ouvert]);
 
   useEffect(() => {
     listStockPhotos().then(setStockPhotos);
@@ -646,6 +704,114 @@ export default function AtelierAssistant({
     setProgressLabel("");
 
     try {
+      // === LIVE STUDIO PUBLICATION MODE ===
+      // When Nathalie is editing a publication on screen and asks the Studio AI to modify it,
+      // capture a live screenshot of her canvas + full current design state and edit it directly!
+      const liveCtrl =
+        activeMode === "studio" && editLivePublication && photosJointes.length === 0
+          ? getLiveStudioController()
+          : null;
+      const lowerNorm = texte
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+      const wantsStandaloneVideoOrMusic =
+        /(cree|fais|genere).*(video|reel|musique|melodie)/.test(lowerNorm);
+
+      if (liveCtrl && !wantsStandaloneVideoOrMusic) {
+        const snap = liveCtrl.getSnapshot();
+        setLiveThumb(snap.canvasScreenshotDataUrl);
+
+        let screenSnapshot: { base64: string; mimeType: string } | undefined;
+        if (snap.canvasScreenshotDataUrl) {
+          try {
+            screenSnapshot = await makeAiThumbnailBase64(snap.canvasScreenshotDataUrl, 520);
+          } catch {
+            // ignore
+          }
+        }
+
+        const rawThumbs: Array<{ base64: string; mimeType: string }> = [];
+        for (const src of snap.rawPhotoUrls.slice(0, 1)) {
+          try {
+            rawThumbs.push(await makeAiThumbnailBase64(src, 480));
+          } catch {
+            // ignore
+          }
+        }
+
+        let liveData: {
+          reply?: string;
+          patch?: LiveStudioPatch;
+          photoEdit?: LiveStudioPhotoEdit | null;
+          ideas?: string[];
+        } | null = null;
+
+        try {
+          const resp = await fetchAiWithRetry(
+            "/api/creator-ai",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                prompt: texte,
+                currentDesign: snap.designSummary,
+                screenSnapshot,
+                images: rawThumbs,
+              }),
+            },
+            18000
+          );
+          const parsed = await resp.json().catch(() => null);
+          if (resp.ok && parsed) liveData = parsed;
+        } catch {
+          liveData = null;
+        }
+
+        if (!liveData) {
+          const localEdit = runFreeLocalLiveStudioEdit(texte, snap.designSummary);
+          liveData = {
+            reply: localEdit.reply,
+            patch: localEdit.patch as LiveStudioPatch,
+            photoEdit: localEdit.photoEdit,
+            ideas: localEdit.ideas,
+          };
+        }
+
+        const hasPatch = Boolean(liveData.patch && Object.keys(liveData.patch).length > 0);
+        const hasBgEdit = Boolean(liveData.photoEdit);
+
+        let appliedResult = { updatedScreenshot: snap.canvasScreenshotDataUrl, appliedBg: false };
+        if (hasPatch || hasBgEdit) {
+          appliedResult = await liveCtrl.applyLiveEdit(
+            liveData.patch || null,
+            liveData.photoEdit || null,
+            (pct, lbl) => {
+              setProgressVideo(pct);
+              setProgressLabel(lbl);
+            }
+          );
+          if (appliedResult.updatedScreenshot) {
+            setLiveThumb(appliedResult.updatedScreenshot);
+          }
+          onToast?.("Modification appliquée en direct sur votre publication ✓");
+        }
+
+        setTargetMessages((prev) => [
+          ...prev,
+          {
+            id: "a-live-" + Date.now(),
+            role: "assistant",
+            text:
+              liveData?.reply ||
+              "C'est fait directement sur votre publication en cours ☺",
+            appliedLabels:
+              hasPatch || hasBgEdit ? ["Modifié en direct sur votre publication"] : undefined,
+          },
+        ]);
+        return;
+      }
+
       const aiImages: Array<{ base64: string; mimeType: string; name: string }> = [];
       if (activeMode === "studio") {
         for (const ph of photosPourCeTour.slice(0, 6)) {
@@ -1057,6 +1223,39 @@ export default function AtelierAssistant({
                   <RotateCcw size={12} style={{ display: "inline", marginRight: 4, verticalAlign: "-1px" }} />
                   Remettre par défaut
                 </button>
+              </div>
+            )}
+
+            {assistantMode === "studio" && liveStudioActive && vue === "chat" && (
+              <div className="px-3 py-2 bg-[#F2FBF4] border-b border-[#CBEAD2] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {liveThumb ? (
+                    <img
+                      src={liveThumb}
+                      alt="Aperçu en cours"
+                      className="w-8 h-9 rounded-md object-cover border border-[#A7D9B2] shrink-0"
+                    />
+                  ) : (
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#1E8E3E] shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-[#14532D] truncate">
+                      Connectée à votre publication en cours
+                    </div>
+                    <div className="text-[10px] text-[#276749] truncate">
+                      L&apos;IA voit votre écran et modifie directement votre visuel
+                    </div>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-1 text-[10px] font-bold text-[#14532D] shrink-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editLivePublication}
+                    onChange={(e) => setEditLivePublication(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#1E8E3E]"
+                  />
+                  <span>Direct</span>
+                </label>
               </div>
             )}
 

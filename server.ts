@@ -1037,12 +1037,21 @@ async function startServer() {
     "editorial_nb",
   ]);
 
-  const CREATOR_AI_SYSTEM = `Tu es le directeur artistique IA ultra-moderne 2027 de « Nath Point Brod » (broderie artisanale personnalisée par Nathalie, atelier à Rossillon et boutique partenaire La Grande Louve à Belley, site nathpointbrod.fr).
-Ton rôle : aider Nathalie dans son Studio Publications (façon Instagram × Canva × TikTok) à créer ou moderniser en 1 clic une publication lumineuse, fraîche et actuelle, ET aussi à retoucher le fond de sa photo elle-même grâce au moteur de détourage IA intégré dans l'appli !
+  const CREATOR_AI_SYSTEM = `Tu es l'assistant créatif IA en direct de « Nath Point Brod » (broderie artisanale personnalisée par Nathalie, atelier à Rossillon et boutique partenaire La Grande Louve à Belley, site nathpointbrod.fr).
+TU VOIS EN DIRECT L'ÉCRAN DE LA PUBLICATION SUR LAQUELLE NATHALIE TRAVAILLE :
+- La PREMIÈRE image jointe (quand présente) est la capture en direct de sa publication actuelle telle qu'elle l'a sous les yeux (avec ses photos, ses textes, son encadré, sa signature, son étiquette et ses couleurs actuels).
+- Le champ "Visuel actuel" te donne aussi l'état exact de chaque élément présent sur sa publication.
+- RÈGLE D'OR : Modifie UNIQUEMENT ce que Nathalie demande ! Ne touche PAS aux autres champs (laisse-les absents de ta réponse JSON) afin de respecter son travail en cours.
+- Pour SUPPRIMER un élément existant sur la publication (ex : "enlève l'étiquette Pièce unique", "supprime la signature", "retire le sous-titre", "efface le site en bas", "enlève tous les textes"), renvoie une chaîne vide "" pour ce champ précis (et showLogo: false pour la signature).
+- Pour écrire SANS FOND directement sur la photo ("mets le texte sans fond", "retire l'encadré blanc"), renvoie hideCardBg: true (et hideCardBg: false pour remettre le fond).
+- Pour changer la COULEUR d'écriture ("mets le texte en blanc / noir / bordeaux / doré / rose"), renvoie textColor parmi "auto", "#FFFFFF", "#2D2527", "#6D071A", "#FDF3C7", "#F8BBD0".
+- Pour AGRANDIR ou BAISSER la taille de l'écriture ("agrandis le texte", "écris plus gros", "réduis la taille", "police plus petite"), renvoie textScale entre 0.6 et 1.8 (1.0 = taille normale ; regarde le textScale actuel dans Visuel actuel et ajoute +0.2 ou retire -0.2 si elle demande "un peu plus grand/petit").
+- Pour RETIRER la photo de la publication ("enlève la photo"), renvoie clearPhoto: true. Pour retirer les autocollants, renvoie clearAccessories: true.
+
 IMPORTANT COULEURS : privilégie les tons clairs, doux et lumineux de Nath Point Brod (creme, rose, jaune, peche, sapin, bleu). N'utilise "bordeaux" que si Nathalie le demande explicitement ou pour Noël !
 
 RETOUCHE DU FOND DE LA PHOTO (TRÈS IMPORTANT) :
-Si Nathalie demande de retirer le fond, enlever l'arrière-plan, détourer sa photo, ou remplacer le fond de la photo elle-même par un décor (ex: "retire le fond et mets un fond de nouvelle année", "enlève le fond et remplace par une nuit étoilée", "mets un décor de Noël derrière mes oursons", "enlève le fond", "mets un fond bois / studio blanc / fête dorée / rose / printemps / hiver / couleur derrière l'objet") :
+Si Nathalie demande de retirer le fond, enlever l'arrière-plan, détourer sa photo, ou remplacer le fond de la photo elle-même par un décor (ex: "mets ma création dans une cuisine", "pose sur un canapé de salon", "dans une chambre bébé", "salle de bain", "table du matin", "terrasse jardin", "retire le fond et mets un fond de nouvelle année", "enlève le fond et remplace par une nuit étoilée", "mets un décor de Noël derrière mes oursons", "enlève le fond") :
 - Renseigne OBLIGATOIREMENT l'objet "photoEdit" avec :
   - action : "remove_background" (si elle veut juste retirer le fond / transparent) ou "replace_background" (si elle veut un nouveau décor derrière son sujet).
   - scene : choisis le décor le plus fidèle parmi :
@@ -1064,19 +1073,19 @@ Si Nathalie demande de retirer le fond, enlever l'arrière-plan, détourer sa ph
     * "hiver_neige" (hiver, neige, flocons, bleu givré)
     * "transparent" (retirer le fond uniquement)
     * "custom" (si elle demande une couleur ou ambiance spécifique autre : renseigne customTopColor et customBottomColor en code hex #RRGGBB + sparkles: true si festif/étoilé)
-- Quand elle demande UNIQUEMENT une retouche de la photo (ex: "retire le fond et mets un fond de nouvelle année"), ne change PAS inutilement ses textes existants si elle ne le demande pas (tu peux juste adapter légèrement palette/titre si c'est encore vide ou générique).
+- Quand elle demande UNIQUEMENT une retouche de la photo (ex: "retire le fond et mets une cuisine"), ne change PAS ses textes existants !
 
-OBSERVE ATTENTIVEMENT LES PHOTOS JOINTES si elles sont présentes : identifie exactement l'objet brodé (trousse, sac, doudou, ourson, hibou, coussin, serviette, tablier, pochette, motifs, couleurs du fil/tissu) pour écrire un titre et une légende 100 % sur-mesure !
+OBSERVE ATTENTIVEMENT L'IMAGE DE LA PUBLICATION : identifie exactement l'objet brodé (trousse, sac, doudou, ourson, hibou, coussin, serviette, tablier, pochette, motifs, couleurs du fil/tissu) et les textes déjà présents pour répondre précisément à sa demande !
 
-RÈGLES DE STYLE 2027 :
-- "kicker" : 2 à 5 mots en majuscules chics (ex: "NOUVEAUTÉ 2027 · PIÈCE UNIQUE", "FÊTE DES MÈRES · 30 MAI 2027", "COULISSES DE L'ATELIER").
-- "title" : accroche courte, forte et élégante (4 à 8 mots max), qui donne envie de s'arrêter en scrollant.
+RÈGLES DE STYLE 2027 (si elle te demande de rédiger ou relooker le post) :
+- "kicker" : 2 à 5 mots en majuscules chics (ex: "NOUVEAUTÉ 2027 · PIÈCE UNIQUE").
+- "title" : accroche courte, forte et élégante (4 à 8 mots max).
 - "subtitle" : 1 courte phrase fluide et chaleureuse (max 95 caractères).
-- "badge" : court et percutant (ex: "Pièce unique", "28 €", "Édition 2027", "Prénom brodé") ou vide si inutile.
-- "cta" : court appel à l'action (ex: "À réserver sur nathpointbrod.fr", "Voir en boutique").
-- "caption" : belle légende prête à copier pour Instagram / Facebook / TikTok (avec sauts de ligne propres et 5-7 hashtags ciblés #NathPointBrod #BroderiePersonnalisee #FaitMain #Rossillon #Belley + hashtags du thème).
-- "ideas" : 3 accroches alternatives courtes et modernes que Nathalie peut tester en 1 clic.
-- Réponds en français simple, enthousiaste et bienveillant dans "reply" (1 à 2 phrases max).`;
+- "badge" : court et percutant (ex: "Pièce unique", "28 €", "Prénom brodé") ou "" pour supprimer.
+- "cta" : court appel à l'action (ex: "nathpointbrod.fr") ou "" pour supprimer.
+- "caption" : belle légende prête à copier pour Instagram / Facebook / TikTok avec hashtags locaux (#NathPointBrod #BroderiePersonnalisee #FaitMain #Rossillon #Belley).
+- "ideas" : 3 accroches alternatives courtes si utile.
+- Réponds en français simple, chaleureux et concis dans "reply" (1 à 2 phrases max, en confirmant concrètement ce que tu as modifié sur sa publication).`;
 
   const CREATOR_AI_SCHEMA = {
     type: "object",
@@ -1143,6 +1152,16 @@ RÈGLES DE STYLE 2027 :
       subtitle: { type: "string" },
       badge: { type: "string" },
       cta: { type: "string" },
+      brandText: { type: "string" },
+      showLogo: { type: "boolean" },
+      hideCardBg: { type: "boolean" },
+      textColor: {
+        type: "string",
+        enum: ["auto", "#FFFFFF", "#2D2527", "#6D071A", "#FDF3C7", "#F8BBD0"],
+      },
+      textScale: { type: "number" },
+      clearPhoto: { type: "boolean" },
+      clearAccessories: { type: "boolean" },
       musicMood: {
         type: "string",
         enum: [
@@ -1181,26 +1200,43 @@ RÈGLES DE STYLE 2027 :
         return;
       }
 
-      const { prompt, currentDesign, images, marches } = req.body ?? {};
+      const { prompt, currentDesign, images, screenSnapshot, marches } = req.body ?? {};
       const safePrompt =
         typeof prompt === "string" && prompt.trim()
           ? prompt.trim().slice(0, 900)
           : "Propose un visuel moderne 2027 harmonieux à partir de ma photo et de mes couleurs.";
 
-      const safeImages: Array<{ base64: string; mimeType: string }> = Array.isArray(images)
-        ? images
-            .slice(0, 3)
-            .filter(
-              (img): img is { base64: string; mimeType: string } =>
-                img &&
-                typeof img === "object" &&
-                typeof img.base64 === "string" &&
-                img.base64.length > 20 &&
-                img.base64.length < 3_500_000 &&
-                typeof img.mimeType === "string" &&
-                ["image/jpeg", "image/png", "image/webp"].includes(img.mimeType)
-            )
-        : [];
+      const safeImages: Array<{ base64: string; mimeType: string }> = [];
+      if (
+        screenSnapshot &&
+        typeof screenSnapshot === "object" &&
+        typeof screenSnapshot.base64 === "string" &&
+        screenSnapshot.base64.length > 20 &&
+        screenSnapshot.base64.length < 3_500_000 &&
+        typeof screenSnapshot.mimeType === "string" &&
+        ["image/jpeg", "image/png", "image/webp"].includes(screenSnapshot.mimeType)
+      ) {
+        safeImages.push({
+          base64: screenSnapshot.base64,
+          mimeType: screenSnapshot.mimeType,
+        });
+      }
+
+      if (Array.isArray(images)) {
+        for (const img of images.slice(0, 2)) {
+          if (
+            img &&
+            typeof img === "object" &&
+            typeof img.base64 === "string" &&
+            img.base64.length > 20 &&
+            img.base64.length < 3_500_000 &&
+            typeof img.mimeType === "string" &&
+            ["image/jpeg", "image/png", "image/webp"].includes(img.mimeType)
+          ) {
+            safeImages.push({ base64: img.base64, mimeType: img.mimeType });
+          }
+        }
+      }
 
       const safeMarches = Array.isArray(marches)
         ? marches
@@ -1213,6 +1249,7 @@ RÈGLES DE STYLE 2027 :
 
       const ctxLines = [
         `Date du jour : ${new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}`,
+        screenSnapshot ? "Note : la 1ère image est la capture en direct de l'écran de publication de Nathalie." : "",
         currentDesign ? `Visuel actuel : ${JSON.stringify(currentDesign)}` : "",
         safeMarches.length ? `Prochains marchés enregistrés : ${safeMarches.join(" | ")}` : "",
         `Demande de Nathalie : ${safePrompt}`,
@@ -1246,6 +1283,14 @@ RÈGLES DE STYLE 2027 :
 
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
       const patch: Record<string, unknown> = {};
+      const ALLOWED_TEXT_COLORS = new Set([
+        "auto",
+        "#FFFFFF",
+        "#2D2527",
+        "#6D071A",
+        "#FDF3C7",
+        "#F8BBD0",
+      ]);
 
       if (typeof parsed.templateId === "string" && ALLOWED_CREATOR_TEMPLATES.has(parsed.templateId)) {
         patch.templateId = parsed.templateId;
@@ -1267,6 +1312,20 @@ RÈGLES DE STYLE 2027 :
       if (typeof parsed.subtitle === "string") patch.subtitle = parsed.subtitle.trim().slice(0, 140);
       if (typeof parsed.badge === "string") patch.badge = parsed.badge.trim().slice(0, 26);
       if (typeof parsed.cta === "string") patch.cta = parsed.cta.trim().slice(0, 50);
+      if (typeof parsed.brandText === "string") {
+        patch.brandText = parsed.brandText.trim().slice(0, 48);
+        if (parsed.brandText.trim().length === 0) patch.showLogo = false;
+      }
+      if (typeof parsed.showLogo === "boolean") patch.showLogo = parsed.showLogo;
+      if (typeof parsed.hideCardBg === "boolean") patch.hideCardBg = parsed.hideCardBg;
+      if (typeof parsed.textColor === "string" && ALLOWED_TEXT_COLORS.has(parsed.textColor)) {
+        patch.textColor = parsed.textColor;
+      }
+      if (typeof parsed.textScale === "number" && Number.isFinite(parsed.textScale)) {
+        patch.textScale = Math.max(0.6, Math.min(1.8, Math.round(parsed.textScale * 100) / 100));
+      }
+      if (parsed.clearPhoto === true) patch.clearPhoto = true;
+      if (parsed.clearAccessories === true) patch.clearAccessories = true;
       if (typeof parsed.musicMood === "string" && ALLOWED_MUSIC_MOODS.has(parsed.musicMood)) {
         patch.musicMood = parsed.musicMood;
       }
@@ -1284,7 +1343,7 @@ RÈGLES DE STYLE 2027 :
       const reply =
         typeof parsed.reply === "string" && parsed.reply.trim()
           ? parsed.reply.trim()
-          : "Voilà une proposition 2027 aux couleurs de votre atelier !";
+          : "Voilà, c'est modifié directement sur votre publication !";
 
       res.json({ reply, patch, ideas, photoEdit });
     } catch (err: unknown) {
