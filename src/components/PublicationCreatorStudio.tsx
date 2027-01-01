@@ -1,0 +1,2479 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Eraser,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Minus,
+  Music,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Send,
+  Sparkles,
+  Square,
+  Star,
+  Trash2,
+  Type,
+  Undo2,
+  Upload,
+  Wand2,
+} from "lucide-react";
+import {
+  CREATOR_FILTERS,
+  CREATOR_FORMATS,
+  CREATOR_PALETTE_META,
+  CREATOR_TEMPLATES_2027,
+  CreatorDesignState,
+  CreatorFontStyle,
+  CreatorFormat,
+  CreatorOccasion2027,
+  CreatorTemplateId,
+  OCCASIONS_2027,
+  createInitialDesign,
+  drawCreatorDesignToCanvas,
+  exportCreatorPng,
+  exportCreatorVideoWithMusic,
+  getFormatDims,
+  getTemplateSlotCount,
+} from "../utils/creatorTemplates2027";
+import {
+  CREATOR_ACCESSORY_CATALOG,
+  CREATOR_ACCESSORY_TONES,
+  CREATOR_TEXT_ANIMS,
+  CreatorAccessoryItem,
+  CreatorAccessoryKind,
+  CreatorAccessoryTone,
+  CreatorTextAnim,
+  drawAccessoryVector,
+  hitTestAccessory,
+} from "../utils/creatorDecorEngine";
+import {
+  LoadedClipMedia,
+  ReelClip,
+  ReelMontageConfig,
+  ReelRhythm,
+  ReelTransition,
+  ReelVisualStyle,
+  drawReelFrameAtTime,
+  exportReelMontageVideo,
+  extractVideoMetaAndThumb,
+  getRhythmDuration,
+  getTotalReelDuration,
+} from "../utils/reelMontageEngine";
+import {
+  StockPhoto,
+  compressFileToDataUrl,
+  listStockPhotos,
+  makeAiThumbnailBase64,
+  saveStockPhoto,
+} from "../utils/photoVault";
+import {
+  StockMusic,
+  deleteStockMusic,
+  listStockMusic,
+  probeAudioDuration,
+  saveStockMusic,
+} from "../utils/musicVault";
+import {
+  BUILTIN_MUSIC_STYLES,
+  BuiltinMusicMood,
+  MUSIC_MOOD_LABELS,
+  getBuiltinMusicUrl,
+} from "../utils/studioVideoMusic";
+import PhotoEraserModal from "./PhotoEraserModal";
+
+export interface BoutiqueArticleLite {
+  id: string;
+  nom: string;
+  prix?: number;
+  photo?: string;
+  photos?: string[];
+  categorie?: string;
+  statut?: string;
+}
+
+export interface MarcheLite {
+  id?: string;
+  date?: string;
+  lieu?: string;
+  horaires?: string;
+  note?: string;
+}
+
+interface PublicationCreatorStudioProps {
+  articles?: BoutiqueArticleLite[];
+  marchesAVenir?: MarcheLite[];
+  onToast?: (message: string) => void;
+}
+
+type StudioMode = "photo" | "reel";
+type SimpleTab = "style" | "medias" | "texte" | "deco" | "musique";
+
+function MiniAccessoryPreview({
+  kind,
+  tone,
+}: {
+  kind: CreatorAccessoryKind;
+  tone: CreatorAccessoryTone;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.translate(c.width / 2, c.height / 2);
+    drawAccessoryVector(ctx, kind, tone, 28, 0, false);
+    ctx.restore();
+  }, [kind, tone]);
+
+  return <canvas ref={ref} width={84} height={84} className="w-10 h-10 block mx-auto" />;
+}
+
+function MiniStyleCard({ id, active }: { id: CreatorTemplateId; active: boolean }) {
+  const ink = active ? "#2D2527" : "#7A6D71";
+  if (id === "glass") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-gradient-to-br from-[#F7E9E1] to-[#E6CFC5] p-1.5 flex items-end">
+        <div className="w-full h-6 rounded-md bg-white/92 p-1 flex flex-col justify-center gap-1 shadow-xs">
+          <div className="w-3/4 h-1 rounded" style={{ background: ink }} />
+          <div className="w-1/2 h-1 rounded bg-[#2D2527]/25" />
+        </div>
+      </div>
+    );
+  }
+  if (id === "editorial") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-gradient-to-b from-[#EDE4DB] via-[#C8BCB2] to-[#564D49] p-1.5 flex flex-col justify-end">
+        <div className="w-4 h-0.5 rounded bg-[#F3D617] mb-1" />
+        <div className="w-4/5 h-1.5 rounded bg-white/95" />
+      </div>
+    );
+  }
+  if (id === "marche_drop") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-[#FFF9F2] p-1.5 flex flex-col items-center gap-1 border border-[#EFE5DB]">
+        <div className="w-8 flex-1 rounded-t-full bg-[#E5CFC4]" />
+        <div className="w-3/5 h-1 rounded" style={{ background: ink }} />
+      </div>
+    );
+  }
+  if (id === "tiktok_reel") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-gradient-to-b from-[#EFE7E0] to-[#D8CAC1] p-1.5 flex flex-col items-center justify-end gap-1">
+        <div className="w-4/5 h-3.5 rounded-full bg-white/92 flex items-center justify-center px-1.5">
+          <div className="w-full h-1 rounded" style={{ background: ink }} />
+        </div>
+      </div>
+    );
+  }
+  if (id === "lookbook_split") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-[#FFEFF4] p-1 flex flex-col gap-1">
+        <div className="grid grid-cols-[1.35fr_1fr] gap-1 flex-1">
+          <div className="rounded bg-[#DFC4CE]" />
+          <div className="rounded bg-[#EBD7DF]" />
+        </div>
+        <div className="w-2/3 h-1 rounded" style={{ background: ink }} />
+      </div>
+    );
+  }
+  if (id === "bento") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-[#FAF4EC] p-1 grid grid-cols-3 gap-1">
+        <div className="col-span-2 rounded bg-[#DEC9BD]" />
+        <div className="rounded bg-[#FFEFF4] border border-[#F0D7E0]" />
+      </div>
+    );
+  }
+  if (id === "tambour_2027") {
+    return (
+      <div className="w-full h-14 rounded-lg overflow-hidden bg-[#FDF6DA] flex items-center justify-center">
+        <div className="w-9 h-9 rounded-full border-2 border-[#CFA372] bg-[#E8D2CA]" />
+      </div>
+    );
+  }
+  return (
+    <div className="w-full h-14 rounded-lg overflow-hidden bg-[#FBF1E6] flex items-center justify-center">
+      <div className="w-9 h-10 bg-white rounded-sm p-1 pb-2 shadow-xs -rotate-2">
+        <div className="w-full h-full bg-[#DFC9C0]" />
+      </div>
+    </div>
+  );
+}
+
+function formatSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
+function formatDateFr(iso?: string): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso + "T12:00:00");
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  } catch {
+    return iso;
+  }
+}
+
+export default function PublicationCreatorStudio({
+  articles = [],
+  marchesAVenir = [],
+  onToast,
+}: PublicationCreatorStudioProps) {
+  const [mode, setMode] = useState<StudioMode>("photo");
+  const [tab, setTab] = useState<SimpleTab>("style");
+  const [mediaSourceTab, setMediaSourceTab] = useState<"stock" | "boutique">("boutique");
+
+  const [design, setDesign] = useState<CreatorDesignState>(() => createInitialDesign(null));
+  const [history, setHistory] = useState<CreatorDesignState[]>([]);
+  const [activeSlot, setActiveSlot] = useState(0);
+
+  // Reel / Video Montage state (supports BOTH photos AND real uploaded videos!)
+  const [clips, setClips] = useState<ReelClip[]>([]);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [reelStyle, setReelStyle] = useState<ReelVisualStyle>("galerie");
+  const [rhythm, setRhythm] = useState<ReelRhythm>("doux");
+  const [transition, setTransition] = useState<ReelTransition>("fondu");
+  const [includeOutro, setIncludeOutro] = useState(true);
+
+  // Live Reel player state
+  const [isPlayingReel, setIsPlayingReel] = useState(false);
+  const [playTime, setPlayTime] = useState(0);
+  const loadedReelMediaRef = useRef<LoadedClipMedia[]>([]);
+  const reelAudioRef = useRef<HTMLAudioElement | null>(null);
+  const reelAnimRef = useRef<number | null>(null);
+  const reelLastPlayingVidRef = useRef<number>(-1);
+
+  // Loaded images for Photo Post mode
+  const [loadedPostImages, setLoadedPostImages] = useState<Array<HTMLImageElement | null>>([
+    null,
+    null,
+    null,
+  ]);
+  const [selectedAccessoryId, setSelectedAccessoryId] = useState<string | null>(null);
+  const [isPlayingPhotoAnim, setIsPlayingPhotoAnim] = useState(false);
+  const photoAnimRef = useRef<number | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    target: "text" | "accessory";
+    accessoryId?: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  // Vaults & modals
+  const [stockPhotos, setStockPhotos] = useState<StockPhoto[]>([]);
+  const [stockMusic, setStockMusic] = useState<StockMusic[]>([]);
+  const [eraserOpen, setEraserOpen] = useState(false);
+
+  // Standalone music preview in Music tab
+  const musicPreviewRef = useRef<HTMLAudioElement | null>(null);
+  const [musicPreviewId, setMusicPreviewId] = useState<string | null>(null);
+
+  // AI Studio Assistant state
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [aiIdeas, setAiIdeas] = useState<string[]>([]);
+
+  // Export state
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
+  const [exportedVideo, setExportedVideo] = useState<{
+    url: string;
+    ext: string;
+    durationSec: number;
+    trackLabel: string;
+  } | null>(null);
+  const [copiedCaption, setCopiedCaption] = useState(false);
+
+  const notify = useCallback(
+    (msg: string) => {
+      onToast?.(msg);
+    },
+    [onToast]
+  );
+
+  const updateDesign = useCallback(
+    (updater: (prev: CreatorDesignState) => CreatorDesignState, pushHistory = true) => {
+      setDesign((prev) => {
+        if (pushHistory) setHistory((h) => [...h.slice(-12), prev]);
+        return updater(prev);
+      });
+    },
+    []
+  );
+
+  const undo = () => {
+    setHistory((h) => {
+      if (h.length === 0) return h;
+      setDesign(h[h.length - 1]);
+      return h.slice(0, -1);
+    });
+  };
+
+  // Load local photo & music vaults
+  useEffect(() => {
+    listStockPhotos().then(setStockPhotos);
+    listStockMusic().then(setStockMusic);
+  }, []);
+
+  // Auto-seed initial photo & 2 starter clips from Nathalie's boutique pieces so preview is alive right away
+  const didSeedRef = useRef(false);
+  useEffect(() => {
+    if (didSeedRef.current) return;
+    const withImg = articles.filter((a) => a.photo || a.photos?.[0]);
+    if (withImg.length === 0) return;
+    didSeedRef.current = true;
+    const srcs = withImg.slice(0, 3).map((a) => ({
+      src: (a.photo || a.photos?.[0])!,
+      name: a.nom,
+    }));
+    setDesign((prev) =>
+      prev.photos[0]
+        ? prev
+        : {
+            ...prev,
+            photos: [srcs[0]?.src || null, srcs[1]?.src || null, srcs[2]?.src || null],
+          }
+    );
+    setClips((prev) => {
+      if (prev.length > 0) return prev;
+      return srcs.map((item, idx) => ({
+        id: `seed_${idx}_${Date.now()}`,
+        kind: "photo",
+        src: item.src,
+        thumbUrl: item.src,
+        name: item.name,
+        durationSec: 3,
+        caption: idx === 0 ? "" : item.name,
+      }));
+    });
+  }, [articles]);
+
+  // Load HTMLImageElement for Photo mode
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all(
+      design.photos.slice(0, 3).map(
+        (src) =>
+          new Promise<HTMLImageElement | null>((resolve) => {
+            if (!src) {
+              resolve(null);
+              return;
+            }
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = src;
+          })
+      )
+    ).then((imgs) => {
+      if (!cancelled) setLoadedPostImages(imgs);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [design.photos]);
+
+  // Preload media elements (HTMLImageElement & HTMLVideoElement) for live Reel preview player
+  const [reelMediaVersion, setReelMediaVersion] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all(
+      clips.map(
+        (clip) =>
+          new Promise<LoadedClipMedia>((resolve) => {
+            if (clip.kind === "video") {
+              const v = document.createElement("video");
+              v.muted = true;
+              v.playsInline = true;
+              v.loop = true;
+              v.preload = "auto";
+              v.src = clip.src;
+              v.onloadeddata = () => resolve({ clip, video: v });
+              v.onerror = () => resolve({ clip, video: null });
+            } else {
+              const img = new Image();
+              img.crossOrigin = "anonymous";
+              img.onload = () => resolve({ clip, img });
+              img.onerror = () => resolve({ clip, img: null });
+              img.src = clip.src;
+            }
+          })
+      )
+    ).then((loaded) => {
+      if (cancelled) {
+        loaded.forEach((m) => m.video?.pause());
+        return;
+      }
+      loadedReelMediaRef.current.forEach((m) => m.video?.pause());
+      loadedReelMediaRef.current = loaded;
+      setReelMediaVersion((v) => v + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clips]);
+
+  const totalReelSec = useMemo(
+    () => getTotalReelDuration(clips, includeOutro),
+    [clips, includeOutro]
+  );
+
+  const reelConfig = useMemo<ReelMontageConfig>(
+    () => ({
+      format: design.format,
+      palette: design.palette,
+      fontStyle: design.fontStyle,
+      reelStyle,
+      title: design.title,
+      subtitle: design.subtitle,
+      badge: design.badge,
+      cta: design.cta,
+      showLogo: design.showLogo,
+      transition,
+      rhythm,
+      musicMood: design.musicMood,
+      includeOutro,
+      accessories: design.accessories,
+    }),
+    [design, reelStyle, transition, rhythm, includeOutro]
+  );
+
+  const hasPhotoAnimation = useMemo(
+    () =>
+      design.textAnim !== "aucune" ||
+      (design.accessories && design.accessories.some((a) => a.animated)),
+    [design.textAnim, design.accessories]
+  );
+
+  // Render live canvas (Photo mode OR Reel frame at playTime)
+  const renderStageCanvas = useCallback(
+    (timeOverride?: number, photoAnimSec?: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dims = getFormatDims(design.format);
+      const maxPrev = 720;
+      const scale = Math.min(1, maxPrev / Math.max(dims.w, dims.h));
+      const pw = Math.round(dims.w * scale);
+      const ph = Math.round(dims.h * scale);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      if (mode === "photo") {
+        const t = photoAnimSec ?? 0;
+        const cycleP = t > 0 ? Math.max(0.01, (t % 6) / 6) : 0;
+        drawCreatorDesignToCanvas(ctx, pw, ph, design, loadedPostImages, {
+          animProgress: cycleP,
+          animTimeSec: t,
+          showSafeGuides: false,
+          selectedAccessoryId,
+        });
+      } else {
+        drawReelFrameAtTime(
+          ctx,
+          pw,
+          ph,
+          timeOverride ?? playTime,
+          loadedReelMediaRef.current,
+          reelConfig
+        );
+      }
+    },
+    [design, loadedPostImages, mode, playTime, reelConfig, selectedAccessoryId]
+  );
+
+  useEffect(() => {
+    if (mode === "photo" && isPlayingPhotoAnim && hasPhotoAnimation) return;
+    renderStageCanvas();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => renderStageCanvas());
+    }
+  }, [renderStageCanvas, reelMediaVersion, mode, isPlayingPhotoAnim, hasPhotoAnimation]);
+
+  // Smooth looping animation preview in Photo mode (when textAnim or animated accessories are active)
+  useEffect(() => {
+    if (mode !== "photo" || !isPlayingPhotoAnim || !hasPhotoAnimation) {
+      if (photoAnimRef.current) {
+        cancelAnimationFrame(photoAnimRef.current);
+        photoAnimRef.current = null;
+      }
+      return;
+    }
+    const startPerf = performance.now();
+    let lastDraw = 0;
+    const tick = (now: number) => {
+      if (now - lastDraw >= 32) {
+        lastDraw = now;
+        const elapsed = (now - startPerf) / 1000;
+        renderStageCanvas(undefined, Math.max(0.02, elapsed));
+      }
+      photoAnimRef.current = requestAnimationFrame(tick);
+    };
+    photoAnimRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (photoAnimRef.current) {
+        cancelAnimationFrame(photoAnimRef.current);
+        photoAnimRef.current = null;
+      }
+    };
+  }, [mode, isPlayingPhotoAnim, hasPhotoAnimation, renderStageCanvas]);
+
+  // Stop Reel playback cleanly
+  const stopReelPlayback = useCallback(() => {
+    setIsPlayingReel(false);
+    if (reelAnimRef.current) {
+      cancelAnimationFrame(reelAnimRef.current);
+      reelAnimRef.current = null;
+    }
+    if (reelAudioRef.current) {
+      reelAudioRef.current.pause();
+      if (reelAudioRef.current.src.startsWith("blob:")) {
+        URL.revokeObjectURL(reelAudioRef.current.src);
+      }
+      reelAudioRef.current = null;
+    }
+    loadedReelMediaRef.current.forEach((m) => m.video?.pause());
+    reelLastPlayingVidRef.current = -1;
+  }, []);
+
+  const stopMusicTabPreview = useCallback(() => {
+    if (musicPreviewRef.current) {
+      musicPreviewRef.current.pause();
+      if (musicPreviewRef.current.src.startsWith("blob:")) {
+        URL.revokeObjectURL(musicPreviewRef.current.src);
+      }
+      musicPreviewRef.current = null;
+    }
+    setMusicPreviewId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopReelPlayback();
+      stopMusicTabPreview();
+    };
+  }, [stopReelPlayback, stopMusicTabPreview]);
+
+  // Start / Pause live Reel preview WITH REAL MUSIC IN SYNC!
+  const toggleReelPlayback = async () => {
+    if (isPlayingReel) {
+      stopReelPlayback();
+      return;
+    }
+    if (clips.length === 0 || totalReelSec <= 0) {
+      notify("Ajoutez d'abord une photo ou une vidéo ☺");
+      return;
+    }
+
+    stopMusicTabPreview();
+    setIsPlayingReel(true);
+
+    const startOffset = playTime >= totalReelSec - 0.3 ? 0 : playTime;
+    const startPerf = performance.now() - startOffset * 1000;
+
+    // Play real music track in sync!
+    const customTrack = design.customMusicId
+      ? stockMusic.find((m) => m.id === design.customMusicId) || null
+      : null;
+
+    if (customTrack || design.musicMood !== "aucune") {
+      try {
+        const audioUrl = customTrack
+          ? URL.createObjectURL(customTrack.blob)
+          : getBuiltinMusicUrl(design.musicMood as BuiltinMusicMood);
+        const audio = new Audio(audioUrl);
+        audio.loop = true;
+        audio.volume = 0.65;
+        audio.currentTime = startOffset;
+        reelAudioRef.current = audio;
+        audio.play().catch(() => {});
+      } catch {
+        // continue silently
+      }
+    }
+
+    const loop = () => {
+      const elapsed = (performance.now() - startPerf) / 1000;
+      if (elapsed >= totalReelSec) {
+        setPlayTime(0);
+        renderStageCanvas(0);
+        stopReelPlayback();
+        return;
+      }
+
+      // Advance video clip playback if active clip is a real video
+      const mediaList = loadedReelMediaRef.current;
+      let acc = 0;
+      let activeIdx = -1;
+      for (let i = 0; i < mediaList.length; i++) {
+        const d = Math.max(1.2, mediaList[i].clip.durationSec);
+        if (elapsed < acc + d) {
+          activeIdx = i;
+          break;
+        }
+        acc += d;
+      }
+      if (activeIdx !== reelLastPlayingVidRef.current) {
+        if (reelLastPlayingVidRef.current >= 0 && mediaList[reelLastPlayingVidRef.current]?.video) {
+          mediaList[reelLastPlayingVidRef.current].video!.pause();
+        }
+        reelLastPlayingVidRef.current = activeIdx;
+        if (activeIdx >= 0 && mediaList[activeIdx]?.video) {
+          const v = mediaList[activeIdx].video!;
+          try {
+            v.currentTime = Math.max(0, elapsed - acc);
+            v.play().catch(() => {});
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      setPlayTime(elapsed);
+      renderStageCanvas(elapsed);
+      reelAnimRef.current = requestAnimationFrame(loop);
+    };
+
+    reelAnimRef.current = requestAnimationFrame(loop);
+  };
+
+  // Switch between Photo & Reel cleanly
+  const switchMode = (next: StudioMode) => {
+    stopReelPlayback();
+    setMode(next);
+    if (next === "reel") {
+      if (design.format !== "story" && design.format !== "portrait") {
+        updateDesign((p) => ({ ...p, format: "story" }), false);
+      }
+      // If user has photos in Photo mode but no clips yet, auto-create pre-montage clips!
+      if (clips.length === 0) {
+        const fromDesign = design.photos.filter((p): p is string => Boolean(p));
+        if (fromDesign.length > 0) {
+          setClips(
+            fromDesign.map((src, i) => ({
+              id: `auto_${i}_${Date.now()}`,
+              kind: "photo",
+              src,
+              thumbUrl: src,
+              name: `Photo ${i + 1}`,
+              durationSec: getRhythmDuration(rhythm, "photo"),
+              caption: "",
+            }))
+          );
+        }
+      }
+    }
+  };
+
+  // Direct accessory & text drag on stage
+  const onStagePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const normX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const normY = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const d = getFormatDims(design.format);
+    const hitAcc = hitTestAccessory(design.accessories || [], normX, normY, d.w / d.h);
+
+    if (hitAcc) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setSelectedAccessoryId(hitAcc.id);
+      setHistory((h) => [...h.slice(-12), design]);
+      dragRef.current = {
+        active: true,
+        target: "accessory",
+        accessoryId: hitAcc.id,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: hitAcc.x,
+        origY: hitAcc.y,
+      };
+      return;
+    }
+
+    if (mode === "reel") {
+      setSelectedAccessoryId(null);
+      toggleReelPlayback();
+      return;
+    }
+
+    setSelectedAccessoryId(null);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHistory((h) => [...h.slice(-12), design]);
+    dragRef.current = {
+      active: true,
+      target: "text",
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: design.textOffsetX,
+      origY: design.textOffsetY,
+    };
+  };
+
+  const onStagePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current?.active || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const dx = (e.clientX - dragRef.current.startX) / Math.max(1, rect.width);
+    const dy = (e.clientY - dragRef.current.startY) / Math.max(1, rect.height);
+
+    if (dragRef.current.target === "accessory" && dragRef.current.accessoryId) {
+      const targetId = dragRef.current.accessoryId;
+      const nx = Math.max(0.06, Math.min(0.94, dragRef.current.origX + dx));
+      const ny = Math.max(0.06, Math.min(0.94, dragRef.current.origY + dy));
+      setDesign((prev) => ({
+        ...prev,
+        accessories: (prev.accessories || []).map((a) =>
+          a.id === targetId ? { ...a, x: nx, y: ny } : a
+        ),
+      }));
+      return;
+    }
+
+    if (mode !== "photo") return;
+    const nx = Math.max(-0.3, Math.min(0.3, dragRef.current.origX + dx));
+    const ny = Math.max(-0.32, Math.min(0.32, dragRef.current.origY + dy));
+    setDesign((prev) => ({
+      ...prev,
+      textOffsetX: Math.abs(nx) < 0.015 ? 0 : nx,
+      textOffsetY: Math.abs(ny) < 0.015 ? 0 : ny,
+    }));
+  };
+
+  const onStagePointerUp = () => {
+    if (dragRef.current) dragRef.current.active = false;
+  };
+
+  // Boutique Accessories helpers
+  const addAccessory = (kind: CreatorAccessoryKind) => {
+    const meta = CREATOR_ACCESSORY_CATALOG.find((a) => a.kind === kind);
+    if (!meta) return;
+    const spots = [
+      { x: 0.82, y: 0.22 },
+      { x: 0.18, y: 0.24 },
+      { x: 0.82, y: 0.56 },
+      { x: 0.18, y: 0.56 },
+      { x: 0.5, y: 0.18 },
+    ];
+    const spot = spots[(design.accessories?.length || 0) % spots.length];
+    const item: CreatorAccessoryItem = {
+      id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind,
+      x: spot.x,
+      y: spot.y,
+      scale: meta.defaultScale,
+      rotation: 0,
+      tone: meta.defaultTone,
+      animated: true,
+    };
+    updateDesign((prev) => ({
+      ...prev,
+      accessories: [...(prev.accessories || []), item],
+    }));
+    setSelectedAccessoryId(item.id);
+    if (mode === "photo") setIsPlayingPhotoAnim(true);
+    notify(`« ${meta.label} » posé ! Glissez-le où vous voulez sur la photo ☺`);
+  };
+
+  const updateSelectedAccessory = (patch: Partial<CreatorAccessoryItem>) => {
+    if (!selectedAccessoryId) return;
+    updateDesign(
+      (prev) => ({
+        ...prev,
+        accessories: (prev.accessories || []).map((a) =>
+          a.id === selectedAccessoryId ? { ...a, ...patch } : a
+        ),
+      }),
+      false
+    );
+  };
+
+  const removeSelectedAccessory = () => {
+    if (!selectedAccessoryId) return;
+    const targetId = selectedAccessoryId;
+    updateDesign((prev) => ({
+      ...prev,
+      accessories: (prev.accessories || []).filter((a) => a.id !== targetId),
+    }));
+    setSelectedAccessoryId(null);
+  };
+
+  // Multi-file Photo + REAL Video importer -> AUTOMATIC PRE-MONTAGE!
+  const handleMediaImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    stopReelPlayback();
+    const newClips: ReelClip[] = [];
+    const newPhotosForPost: string[] = [];
+    let hasVideo = false;
+
+    for (const file of files.slice(0, 8)) {
+      if (file.type.startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(file.name)) {
+        hasVideo = true;
+        try {
+          const meta = await extractVideoMetaAndThumb(file);
+          newClips.push({
+            id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            kind: "video",
+            src: meta.objectUrl,
+            thumbUrl: meta.thumbUrl,
+            name: file.name.replace(/\.[^.]+$/, "").slice(0, 28) || "Vidéo atelier",
+            durationSec: getRhythmDuration(rhythm, "video", meta.durationSec),
+            maxDurationSec: meta.durationSec,
+            caption: "",
+          });
+        } catch {
+          notify(`Vidéo « ${file.name} » non lisible sur ce navigateur.`);
+        }
+      } else if (file.type.startsWith("image/")) {
+        try {
+          const { dataUrl, width, height } = await compressFileToDataUrl(file, 1400, 0.88);
+          const cleanName = file.name.replace(/\.[^.]+$/, "").slice(0, 32) || "Photo atelier";
+          const saved: StockPhoto = {
+            id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: cleanName,
+            dataUrl,
+            createdAt: Date.now(),
+            width,
+            height,
+          };
+          await saveStockPhoto(saved);
+          setStockPhotos((prev) => [saved, ...prev]);
+          newPhotosForPost.push(dataUrl);
+          newClips.push({
+            id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            kind: "photo",
+            src: dataUrl,
+            thumbUrl: dataUrl,
+            name: cleanName,
+            durationSec: getRhythmDuration(rhythm, "photo"),
+            caption: "",
+          });
+        } catch {
+          // skip unreadable image
+        }
+      }
+    }
+
+    if (newClips.length === 0) return;
+
+    // If user picked any video OR multiple files (or is already in Reel mode): auto-build the pre-montage!
+    if (hasVideo || newClips.length > 1 || mode === "reel") {
+      setClips((prev) => {
+        const shouldReplaceSeeds = prev.every((c) => c.id.startsWith("seed_"));
+        return shouldReplaceSeeds ? newClips : [...prev, ...newClips];
+      });
+      setSelectedClipId(newClips[0].id);
+      setPlayTime(0);
+      if (mode !== "reel") {
+        setMode("reel");
+        updateDesign((p) => ({
+          ...p,
+          format: "story",
+          musicMood: p.musicMood === "aucune" ? "lofi" : p.musicMood,
+        }));
+      }
+      notify("Pré-montage vidéo créé automatiquement ! Appuyez sur ▶ pour voir ☺");
+    } else if (newPhotosForPost[0]) {
+      // Single photo in Photo mode
+      updateDesign((prev) => {
+        const next = [...prev.photos];
+        next[activeSlot] = newPhotosForPost[0];
+        return { ...prev, photos: next };
+      });
+      notify("Photo ajoutée et gardée dans votre stock ✓");
+    }
+  };
+
+  // Pick a photo from Stock or Boutique
+  const pickExistingPhoto = (src: string, name: string, prix?: number) => {
+    if (mode === "reel") {
+      const clip: ReelClip = {
+        id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        kind: "photo",
+        src,
+        thumbUrl: src,
+        name: name.slice(0, 28),
+        durationSec: getRhythmDuration(rhythm, "photo"),
+        caption: "",
+      };
+      setClips((prev) => {
+        const replaceSeeds = prev.every((c) => c.id.startsWith("seed_"));
+        return replaceSeeds ? [clip] : [...prev, clip];
+      });
+      setSelectedClipId(clip.id);
+      if (prix && !design.badge) {
+        updateDesign((p) => ({ ...p, badge: `${prix} €` }), false);
+      }
+      notify(`« ${name} » ajoutée au montage ✓`);
+    } else {
+      updateDesign((prev) => {
+        const next = [...prev.photos];
+        next[activeSlot] = src;
+        return {
+          ...prev,
+          photos: next,
+          ...(prix && activeSlot === 0 ? { badge: `${prix} €` } : {}),
+        };
+      });
+      notify(`Photo « ${name} » placée ✓`);
+    }
+  };
+
+  // Apply montage rhythm to all clips in 1 tap
+  const applyRhythm = (next: ReelRhythm) => {
+    stopReelPlayback();
+    setRhythm(next);
+    setClips((prev) =>
+      prev.map((c) => ({
+        ...c,
+        durationSec: getRhythmDuration(next, c.kind, c.maxDurationSec),
+      }))
+    );
+    setPlayTime(0);
+  };
+
+  const moveClip = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= clips.length) return;
+    stopReelPlayback();
+    setClips((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const removeClip = (id: string) => {
+    stopReelPlayback();
+    setClips((prev) => prev.filter((c) => c.id !== id));
+    if (selectedClipId === id) setSelectedClipId(null);
+    setPlayTime(0);
+  };
+
+  const updateSelectedClip = (patch: Partial<ReelClip>) => {
+    if (!selectedClipId) return;
+    setClips((prev) => prev.map((c) => (c.id === selectedClipId ? { ...c, ...patch } : c)));
+  };
+
+  // Real studio MP3 preview in Music tab
+  const togglePlayRealTrack = async (mood: BuiltinMusicMood) => {
+    const key = `builtin:${mood}`;
+    if (musicPreviewId === key) {
+      stopMusicTabPreview();
+      return;
+    }
+    stopReelPlayback();
+    stopMusicTabPreview();
+    setMusicPreviewId(key);
+    try {
+      const audio = new Audio(getBuiltinMusicUrl(mood));
+      audio.volume = 0.65;
+      musicPreviewRef.current = audio;
+      audio.onended = () => setMusicPreviewId(null);
+      await audio.play();
+    } catch {
+      setMusicPreviewId(null);
+      notify("Impossible de lire cette musique pour le moment.");
+    }
+  };
+
+  const togglePlayCustomTrack = async (track: StockMusic) => {
+    const key = `custom:${track.id}`;
+    if (musicPreviewId === key) {
+      stopMusicTabPreview();
+      return;
+    }
+    stopReelPlayback();
+    stopMusicTabPreview();
+    setMusicPreviewId(key);
+    try {
+      const url = URL.createObjectURL(track.blob);
+      const audio = new Audio(url);
+      audio.volume = 0.65;
+      musicPreviewRef.current = audio;
+      audio.onended = () => stopMusicTabPreview();
+      await audio.play();
+    } catch {
+      stopMusicTabPreview();
+      notify("Impossible de lire ce fichier audio.");
+    }
+  };
+
+  const handleUploadMusic = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const durationSec = await probeAudioDuration(file);
+      const track: StockMusic = {
+        id: `mus_${Date.now()}`,
+        name: file.name.replace(/\.[^.]+$/, "").slice(0, 36) || "Ma musique",
+        mimeType: file.type || "audio/mpeg",
+        blob: file,
+        createdAt: Date.now(),
+        durationSec,
+      };
+      await saveStockMusic(track);
+      setStockMusic((prev) => [track, ...prev]);
+      updateDesign((p) => ({ ...p, customMusicId: track.id }));
+      notify(`Musique « ${track.name} » prête ✓`);
+    } catch {
+      notify("Impossible d'importer ce fichier audio.");
+    }
+  };
+
+  // Occasions 2027 (with live upcoming market at top)
+  const occasionsList = useMemo<CreatorOccasion2027[]>(() => {
+    const list: CreatorOccasion2027[] = [];
+    if (marchesAVenir.length > 0) {
+      const m = marchesAVenir[0];
+      const dStr = formatDateFr(m.date);
+      list.push({
+        id: "prochain_marche",
+        name: `Prochain marché · ${m.lieu || "Stand"} (${dStr})`,
+        dateHint: dStr,
+        month: 0,
+        templateId: "marche_drop",
+        palette: "jaune",
+        fontStyle: "editorial",
+        kicker: `RENDEZ-VOUS · ${dStr.toUpperCase()}`,
+        title: `Retrouvez-moi à ${m.lieu || "mon stand"}`,
+        subtitle: `${m.horaires ? m.horaires + " · " : ""}Créations brodées main & idées personnalisées.`,
+        badge: "Mon stand",
+        cta: "nathpointbrod.fr",
+        musicMood: "atelier",
+        caption: `Rendez-vous au marché de ${m.lieu || "ce week-end"} le ${dStr} ! 🧵☀️\nVenez découvrir mes dernières créations brodées main.\n👉 nathpointbrod.fr\n\n#NathPointBrod #MarcheArtisanal #FaitMain #BroderiePersonnalisee`,
+      });
+    }
+    return [...list, ...OCCASIONS_2027];
+  }, [marchesAVenir]);
+
+  const applyOccasionById = (occId: string) => {
+    const occ = occasionsList.find((o) => o.id === occId);
+    if (!occ) return;
+    updateDesign((prev) => ({
+      ...prev,
+      templateId: occ.templateId,
+      palette: occ.palette,
+      fontStyle: occ.fontStyle,
+      kicker: occ.kicker,
+      title: occ.title,
+      subtitle: occ.subtitle,
+      badge: occ.badge,
+      cta: occ.cta,
+      musicMood: occ.musicMood,
+      customMusicId: null,
+      caption: occ.caption,
+      textOffsetX: 0,
+      textOffsetY: 0,
+    }));
+    notify(`Modèle « ${occ.name} » chargé ✓`);
+  };
+
+  // Free AI Assistant (gemini-helium)
+  const runAiAssist = async (promptOverride?: string) => {
+    const finalPrompt = (promptOverride ?? aiPrompt).trim();
+    if (!finalPrompt || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const photoSources =
+        mode === "reel"
+          ? clips.filter((c) => c.thumbUrl).slice(0, 2).map((c) => c.thumbUrl)
+          : design.photos.filter((p): p is string => Boolean(p)).slice(0, 2);
+
+      const thumbs: Array<{ base64: string; mimeType: string }> = [];
+      for (const src of photoSources) {
+        try {
+          thumbs.push(await makeAiThumbnailBase64(src, 560));
+        } catch {
+          // skip
+        }
+      }
+
+      const resp = await fetch("/api/creator-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: finalPrompt,
+          currentDesign: {
+            mode,
+            format: design.format,
+            templateId: design.templateId,
+            palette: design.palette,
+            title: design.title,
+            subtitle: design.subtitle,
+            badge: design.badge,
+          },
+          images: thumbs,
+          marches: marchesAVenir.slice(0, 2),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || "IA momentanément indisponible.");
+      if (data.patch) {
+        updateDesign((prev) => ({
+          ...prev,
+          ...data.patch,
+          textOffsetX: 0,
+          textOffsetY: 0,
+        }));
+      }
+      setAiReply(data.reply || "C'est prêt !");
+      setAiIdeas(Array.isArray(data.ideas) ? data.ideas : []);
+      if (!promptOverride) setAiPrompt("");
+      notify("Proposition IA appliquée ✓");
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Erreur IA.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  // Download still PNG directly (handy when animations are active too)
+  const handleDownloadStillPng = async () => {
+    setExporting(true);
+    setExportProgress(null);
+    try {
+      const dataUrl = await exportCreatorPng(design);
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = `nath-point-brod-${design.format}.png`;
+      a.click();
+      notify("Image HD téléchargée ✓");
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Impossible d'exporter l'image.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Single Unified Primary Action: HD Image, Animated Photo Video, OR Multi-Clip Reel Video!
+  const handlePrimaryDownload = async () => {
+    stopReelPlayback();
+    stopMusicTabPreview();
+    setIsPlayingPhotoAnim(false);
+    setExporting(true);
+    setExportProgress(null);
+
+    try {
+      if (mode === "photo" && !hasPhotoAnimation) {
+        const dataUrl = await exportCreatorPng(design);
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = `nath-point-brod-${design.format}.png`;
+        a.click();
+        notify("Image HD téléchargée ✓");
+      } else if (mode === "photo" && hasPhotoAnimation) {
+        setExportProgress(4);
+        if (exportedVideo?.url) {
+          URL.revokeObjectURL(exportedVideo.url);
+          setExportedVideo(null);
+        }
+        const customTrack = design.customMusicId
+          ? stockMusic.find((m) => m.id === design.customMusicId) || null
+          : null;
+        const result = await exportCreatorVideoWithMusic(
+          design,
+          customTrack ? { name: customTrack.name, blob: customTrack.blob } : null,
+          (pct) => setExportProgress(pct)
+        );
+        setExportedVideo(result);
+        const a = document.createElement("a");
+        a.href = result.url;
+        a.download = `nath-point-brod-anime.${result.ext}`;
+        a.click();
+        notify(`Photo animée téléchargée (${result.trackLabel}) ✓`);
+      } else {
+        if (clips.length === 0) {
+          notify("Ajoutez au moins une photo ou vidéo dans Médias.");
+          return;
+        }
+        setExportProgress(3);
+        if (exportedVideo?.url) {
+          URL.revokeObjectURL(exportedVideo.url);
+          setExportedVideo(null);
+        }
+        const customTrack = design.customMusicId
+          ? stockMusic.find((m) => m.id === design.customMusicId) || null
+          : null;
+        const result = await exportReelMontageVideo(
+          clips,
+          reelConfig,
+          customTrack ? { name: customTrack.name, blob: customTrack.blob } : null,
+          (pct) => setExportProgress(pct)
+        );
+        setExportedVideo(result);
+        const a = document.createElement("a");
+        a.href = result.url;
+        a.download = `nath-point-brod-reel.${result.ext}`;
+        a.click();
+        notify(`Vidéo téléchargée avec : ${result.trackLabel} ✓`);
+      }
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Impossible d'exporter.");
+    } finally {
+      setExporting(false);
+      setExportProgress(null);
+    }
+  };
+
+  const handleCopyCaption = async () => {
+    if (!design.caption.trim()) return;
+    try {
+      await navigator.clipboard.writeText(design.caption);
+      setCopiedCaption(true);
+      notify("Légende copiée ✓");
+      setTimeout(() => setCopiedCaption(false), 1800);
+    } catch {
+      notify("Sélectionnez le texte pour copier.");
+    }
+  };
+
+  const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const selectedClipIndex = clips.findIndex((c) => c.id === selectedClipId);
+  const selectedAccessory =
+    (design.accessories || []).find((a) => a.id === selectedAccessoryId) || null;
+  const slotCount = getTemplateSlotCount(design.templateId);
+
+  const boutiqueWithPhotos = useMemo(
+    () => articles.filter((a) => a.photo || a.photos?.[0]).slice(0, 16),
+    [articles]
+  );
+
+  const activeCustomTrack = design.customMusicId
+    ? stockMusic.find((m) => m.id === design.customMusicId) || null
+    : null;
+  const currentMusicLabel = activeCustomTrack
+    ? activeCustomTrack.name
+    : MUSIC_MOOD_LABELS[design.musicMood] || "Sans musique";
+
+  const dims = getFormatDims(design.format);
+  // Exact proportional stage size: prevents CSS stretching/distortion in 9:16, 4:5, 1:1, 16:9!
+  const maxStageW = 328;
+  const maxStageH = 435;
+  const stageScale = Math.min(maxStageW / dims.w, maxStageH / dims.h);
+  const stageW = Math.round(dims.w * stageScale);
+  const stageH = Math.round(dims.h * stageScale);
+
+  return (
+    <div className="w-full font-[Poppins,sans-serif] text-[#2D2527]">
+      {/* ==================== SINGLE COMPACT TOP BAR ==================== */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EFE7DF]">
+        {/* Mode Switch: Post Photo vs Vidéo / Reel */}
+        <div className="inline-flex bg-[#F5EFE9] p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => switchMode("photo")}
+            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              mode === "photo" ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs" : "text-[#6A5D61]"
+            }`}
+          >
+            <ImageIcon size={14} />
+            <span>Post Photo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => switchMode("reel")}
+            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              mode === "reel" ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs" : "text-[#6A5D61]"
+            }`}
+          >
+            <Film size={14} />
+            <span>Vidéo / Reel</span>
+          </button>
+        </div>
+
+        {/* Compact Format Picker */}
+        <div className="flex items-center gap-1">
+          {(["portrait", "story", "carre"] as CreatorFormat[]).map((fId) => {
+            const f = CREATOR_FORMATS.find((x) => x.id === fId)!;
+            const on = design.format === fId;
+            return (
+              <button
+                key={fId}
+                type="button"
+                onClick={() => updateDesign((p) => ({ ...p, format: fId }))}
+                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                  on
+                    ? "bg-[#FDF3C7] border-[#E6C768] text-[#2D2527]"
+                    : "bg-white border-[#EAE2DA] text-[#6B5E62] hover:border-[#D4C8BD]"
+                }`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Undo + ONE Clear Primary Download Button */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={undo}
+            disabled={history.length === 0}
+            className="w-9 h-9 rounded-xl bg-white border border-[#E7DED5] text-[#5E5257] flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[#FAF5EF]"
+            title="Annuler"
+          >
+            <Undo2 size={15} />
+          </button>
+          {mode === "photo" && hasPhotoAnimation && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleDownloadStillPng}
+              className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E7DED5] text-[#2D2527] text-xs font-bold hover:bg-[#FAF5EF] disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
+              title="Enregistrer en image fixe PNG"
+            >
+              PNG fixe
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={handlePrimaryDownload}
+            className="min-h-[40px] px-4 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold flex items-center gap-1.5 shadow-xs hover:bg-[#413639] disabled:opacity-55 transition cursor-pointer whitespace-nowrap"
+          >
+            {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+            <span>
+              {exporting
+                ? exportProgress !== null
+                  ? `Export ${exportProgress}%…`
+                  : "Préparation…"
+                : mode === "reel"
+                ? "Télécharger la vidéo"
+                : hasPhotoAnimation
+                ? "Télécharger animé"
+                : "Télécharger l'image"}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* ==================== SINGLE-SCREEN 2-COLUMN WORKSPACE ==================== */}
+      <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 items-start">
+        {/* ---------------- LEFT COLUMN : LIVE PREVIEW (+ SIMPLE TIMELINE IN REEL) ---------------- */}
+        <div className="flex flex-col gap-2.5">
+          <div className="bg-[#F6F1EB] rounded-2xl p-3 flex flex-col items-center justify-center border border-[#EAE1D8]">
+            <div
+              className="relative rounded-xl overflow-hidden shadow-[0_14px_34px_rgba(45,37,39,0.12)] bg-[#FFFDF8] shrink-0"
+              style={{
+                width: `${stageW}px`,
+                height: `${stageH}px`,
+              }}
+            >
+              <canvas
+                ref={canvasRef}
+                onPointerDown={onStagePointerDown}
+                onPointerMove={onStagePointerMove}
+                onPointerUp={onStagePointerUp}
+                onPointerCancel={onStagePointerUp}
+                className={`w-full h-full block touch-none ${
+                  mode === "photo" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                }`}
+              />
+            </div>
+
+            {/* Footer strip inside preview container */}
+            {mode === "photo" ? (
+              <div className="w-full mt-2 flex items-center justify-between gap-2 text-[11px] text-[#7A6C70]">
+                <span className="truncate">
+                  {selectedAccessory
+                    ? "Glissez l'accessoire sur la photo"
+                    : "Glissez le texte ou un accessoire"}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {hasPhotoAnimation && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPlayingPhotoAnim((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-[#2D2527] text-[#FFFDF8] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#413639]"
+                    >
+                      {isPlayingPhotoAnim ? <Pause size={11} /> : <Play size={11} />}
+                      <span>{isPlayingPhotoAnim ? "Pause" : "Animer"}</span>
+                    </button>
+                  )}
+                  {design.photos[activeSlot] && (
+                    <button
+                      type="button"
+                      onClick={() => setEraserOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FFF8FA]"
+                    >
+                      <Eraser size={12} />
+                      <span>Gommer</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Live Reel Playback Controls */
+              <div className="w-full mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleReelPlayback}
+                  className="w-9 h-9 rounded-full bg-[#2D2527] text-[#FFFDF8] flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#413639]"
+                  aria-label={isPlayingReel ? "Pause" : "Lire l'aperçu"}
+                >
+                  {isPlayingReel ? <Pause size={15} /> : <Play size={15} />}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, totalReelSec)}
+                  step={0.1}
+                  value={Math.min(playTime, totalReelSec)}
+                  onChange={(e) => {
+                    stopReelPlayback();
+                    const t = Number(e.target.value);
+                    setPlayTime(t);
+                    renderStageCanvas(t);
+                  }}
+                  className="flex-1 accent-[#2D2527]"
+                />
+                <span className="text-[11px] font-semibold text-[#5E5257] tabular-nums shrink-0">
+                  {formatSec(playTime)} / {formatSec(totalReelSec)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Simple Visual Clip Strip (only in Vidéo / Reel mode) */}
+          {mode === "reel" && (
+            <div className="bg-white rounded-2xl p-2.5 border border-[#EFE7DF]">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[11px] font-bold text-[#2D2527]">
+                  Montage ({clips.length} plan{clips.length > 1 ? "s" : ""}) · {currentMusicLabel}
+                </span>
+                <label className="text-[11px] font-bold text-[#2D2527] inline-flex items-center gap-1 cursor-pointer hover:underline">
+                  <Plus size={12} />
+                  <span>Ajouter</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    onChange={handleMediaImport}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {clips.map((c, idx) => {
+                  const sel = c.id === selectedClipId;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedClipId(sel ? null : c.id)}
+                      className={`relative w-14 h-14 rounded-xl overflow-hidden shrink-0 border-2 transition cursor-pointer ${
+                        sel ? "border-[#2D2527] ring-2 ring-[#2D2527]/15" : "border-[#EAE0D6]"
+                      }`}
+                    >
+                      {c.thumbUrl ? (
+                        <img src={c.thumbUrl} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full bg-[#3A3234] flex items-center justify-center text-white">
+                          <Film size={16} />
+                        </div>
+                      )}
+                      <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-white text-[9px] font-bold">
+                        {c.durationSec}s
+                      </span>
+                      {c.kind === "video" && (
+                        <span className="absolute top-0.5 left-0.5 px-1 rounded bg-[#2D2527] text-[#FDF3C7] text-[8px] font-bold">
+                          VID
+                        </span>
+                      )}
+                      <span className="sr-only">Plan {idx + 1}</span>
+                    </button>
+                  );
+                })}
+                <label className="w-14 h-14 rounded-xl border-2 border-dashed border-[#DDD2C8] bg-[#FAF6F1] flex flex-col items-center justify-center text-[#5E5257] shrink-0 cursor-pointer hover:bg-[#FFF8FA] hover:text-[#2D2527]">
+                  <Plus size={16} />
+                  <span className="text-[9px] font-bold">Média</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    onChange={handleMediaImport}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Simple inline editor when a clip is tapped */}
+              {selectedClip && (
+                <div className="mt-2 pt-2 border-t border-[#F3EBE4] flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {[2, 3, 4, 5].map((sec) => (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => updateSelectedClip({ durationSec: sec })}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            Math.round(selectedClip.durationSec) === sec
+                              ? "bg-[#2D2527] text-[#FFFDF8]"
+                              : "bg-[#F5EFE9] text-[#5E5257]"
+                          }`}
+                        >
+                          {sec}s
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={selectedClipIndex <= 0}
+                        onClick={() => moveClip(selectedClipIndex, -1)}
+                        className="w-7 h-7 rounded-lg bg-[#F5EFE9] text-[#5E5257] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                        title="Déplacer à gauche"
+                      >
+                        <ChevronLeft size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedClipIndex >= clips.length - 1}
+                        onClick={() => moveClip(selectedClipIndex, 1)}
+                        className="w-7 h-7 rounded-lg bg-[#F5EFE9] text-[#5E5257] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                        title="Déplacer à droite"
+                      >
+                        <ChevronRight size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeClip(selectedClip.id)}
+                        className="w-7 h-7 rounded-lg bg-[#FFEFF4] text-[#9E324B] flex items-center justify-center cursor-pointer"
+                        title="Retirer ce plan"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={selectedClip.caption}
+                    onChange={(e) => updateSelectedClip({ caption: e.target.value })}
+                    placeholder="Petit texte affiché sur ce plan (optionnel)…"
+                    className="w-full h-9 px-3 rounded-lg border border-[#E6DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compact exported video replay bar */}
+          {exportedVideo && (
+            <div className="bg-[#FFF9E8] border border-[#EED99C] rounded-2xl p-2.5 flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-[#2D2527] truncate">
+                Vidéo prête ({exportedVideo.durationSec}s)
+              </div>
+              <a
+                href={exportedVideo.url}
+                download={`nath-point-brod-${mode === "reel" ? "reel" : "anime"}.${exportedVideo.ext}`}
+                className="px-3 py-1.5 rounded-lg bg-[#2D2527] text-[#FFFDF8] text-xs font-bold inline-flex items-center gap-1 no-underline shrink-0"
+              >
+                <Download size={12} />
+                <span>Ré-enregistrer</span>
+              </a>
+            </div>
+          )}
+        </div>
+
+        {/* ---------------- RIGHT COLUMN : 5 CLEAN SINGLE-LINE TABS ---------------- */}
+        <div className="bg-white rounded-2xl border border-[#EFE7DF] flex flex-col overflow-hidden lg:max-h-[585px]">
+          {/* 5 Clean Tabs */}
+          <div className="grid grid-cols-5 border-b border-[#EFE7DF] bg-[#FAF6F1] p-1 gap-1 shrink-0">
+            {(
+              [
+                { id: "style", label: "Style", icon: Sparkles },
+                { id: "medias", label: "Médias", icon: ImageIcon },
+                { id: "texte", label: "Texte", icon: Type },
+                { id: "deco", label: "Anim. & Déco", icon: Star },
+                { id: "musique", label: "Musique", icon: Music },
+              ] as Array<{
+                id: SimpleTab;
+                label: string;
+                icon: React.ComponentType<{ size?: number }>;
+              }>
+            ).map((t) => {
+              const Icon = t.icon;
+              const on = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`min-h-[44px] px-1 rounded-xl flex items-center justify-center gap-1 text-[11px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                    on
+                      ? "bg-[#2D2527] text-[#FFFDF8] shadow-xs"
+                      : "text-[#6A5D61] hover:bg-[#F2EAE2]"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span className="truncate">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Scrollable Tab Body (keeps entire studio on 1 desktop screen!) */}
+          <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-4">
+            {/* ============== TAB 1 : STYLE & IA ============== */}
+            {tab === "style" && (
+              <>
+                {/* 1-Line Free AI Assistant Bar */}
+                <div className="bg-[#FFFDF8] border border-[#EFE3DA] rounded-2xl p-3 flex flex-col gap-2">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runAiAssist();
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={aiPrompt}
+                      onChange={(e) => setAiPrompt(e.target.value)}
+                      placeholder="Demandez à l'IA (ex : post lumineux Fête des Mères 28 €)…"
+                      className="flex-1 min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-white text-xs focus:outline-none focus:border-[#2D2527]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={aiLoading || !aiPrompt.trim()}
+                      className="min-h-[40px] px-3 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                    >
+                      {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
+                      <span>OK</span>
+                    </button>
+                  </form>
+                  <button
+                    type="button"
+                    disabled={aiLoading}
+                    onClick={() =>
+                      runAiAssist(
+                        "Regarde mes photos et prépare automatiquement un visuel lumineux et moderne 2027 aux couleurs douces de Nath Point Brod (crème, rose poudré ou jaune doux), avec un beau titre court, une musique tendance et la légende."
+                      )
+                    }
+                    className="min-h-[36px] px-3 rounded-xl bg-[#FFEFF4] border border-[#F5D6E1] text-[#2D2527] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[#FCE3EC] cursor-pointer transition"
+                  >
+                    <Wand2 size={14} />
+                    <span>Remplir automatiquement avec l&apos;IA d&apos;après mes photos</span>
+                  </button>
+                  {aiReply && (
+                    <div className="text-[11px] text-[#4C3E42] leading-snug pt-1">
+                      {aiReply}
+                      {aiIdeas.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {aiIdeas.map((idea, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => updateDesign((p) => ({ ...p, title: idea }))}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-[#E6DCD3] text-[11px] font-semibold text-[#2D2527] hover:bg-[#FDF3C7] cursor-pointer"
+                            >
+                              {idea}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Occasion / Prévision 2027 Dropdown (clean, zero clutter) */}
+                <div>
+                  <label className="block text-xs font-bold text-[#2D2527] mb-1.5">
+                    Occasion ou prévision 2027 (texte déjà prêt)
+                  </label>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) applyOccasionById(e.target.value);
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs font-semibold text-[#2D2527] focus:outline-none focus:border-[#2D2527]"
+                  >
+                    <option value="">Choisir une occasion 2027 ou votre prochain marché…</option>
+                    {occasionsList.map((occ) => (
+                      <option key={occ.id} value={occ.id}>
+                        {occ.name} — {occ.dateHint}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Photo Templates OR Reel 2027 Style & Rhythm */}
+                {mode === "photo" ? (
+                  <div>
+                    <div className="text-xs font-bold text-[#2D2527] mb-2">
+                      Modèles modernes 2027
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {CREATOR_TEMPLATES_2027.map((tpl) => {
+                        const on = design.templateId === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() =>
+                              updateDesign((p) => ({
+                                ...p,
+                                templateId: tpl.id,
+                                align: tpl.defaultAlign,
+                                textOffsetX: 0,
+                                textOffsetY: 0,
+                              }))
+                            }
+                            className={`p-1.5 rounded-xl border text-center transition cursor-pointer ${
+                              on
+                                ? "border-[#2D2527] bg-[#FFF9F2] ring-2 ring-[#2D2527]/12"
+                                : "border-[#EFE7DF] hover:border-[#D4C7BC]"
+                            }`}
+                          >
+                            <MiniStyleCard id={tpl.id} active={on} />
+                            <div className="text-[10px] font-bold text-[#2D2527] mt-1 truncate">
+                              {tpl.name}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-[#2D2527] mb-1.5">
+                        Style visuel du Reel 2027
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: "galerie", label: "Galerie 2027" },
+                            { id: "editorial", label: "Plein écran" },
+                            { id: "minimal", label: "Minimaliste" },
+                          ] as Array<{ id: ReelVisualStyle; label: string }>
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setReelStyle(st.id)}
+                            className={`min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              reelStyle === st.id
+                                ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                                : "bg-[#FFFDF8] text-[#2D2527] border-[#E8DFD6] hover:bg-[#FAF4ED]"
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-xs font-bold text-[#2D2527] mb-1.5">
+                        Rythme du pré-montage
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: "doux", label: "Doux (3s)" },
+                            { id: "dynamique", label: "Dynamique (2s)" },
+                            { id: "cinema", label: "Cinéma (4s)" },
+                          ] as Array<{ id: ReelRhythm; label: string }>
+                        ).map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => applyRhythm(r.id)}
+                            className={`min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              rhythm === r.id
+                                ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                                : "bg-[#FFFDF8] text-[#2D2527] border-[#E8DFD6] hover:bg-[#FAF4ED]"
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-xs font-bold text-[#2D2527] mb-1.5">
+                        Transition entre les plans
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: "fondu", label: "Fondu doux" },
+                            { id: "zoom", label: "Zoom vivant" },
+                            { id: "glisse", label: "Glissé moderne" },
+                          ] as Array<{ id: ReelTransition; label: string }>
+                        ).map((tr) => (
+                          <button
+                            key={tr.id}
+                            type="button"
+                            onClick={() => setTransition(tr.id)}
+                            className={`min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              transition === tr.id
+                                ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                                : "bg-[#FFFDF8] text-[#2D2527] border-[#E8DFD6] hover:bg-[#FAF4ED]"
+                            }`}
+                          >
+                            {tr.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between text-xs font-semibold text-[#2D2527] bg-[#FAF6F1] px-3 py-2.5 rounded-xl cursor-pointer">
+                      <span>Ajouter l&apos;écran de fin « Nath Point Brod »</span>
+                      <input
+                        type="checkbox"
+                        checked={includeOutro}
+                        onChange={(e) => setIncludeOutro(e.target.checked)}
+                        className="w-4 h-4 accent-[#2D2527]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ============== TAB 2 : MÉDIAS (PHOTOS & VIDÉOS) ============== */}
+            {tab === "medias" && (
+              <>
+                <label className="min-h-[48px] px-4 rounded-2xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#413639] transition">
+                  <Upload size={16} />
+                  <span>
+                    Importer des photos ou des vidéos (pré-montage automatique si plusieurs)
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    onChange={handleMediaImport}
+                    className="hidden"
+                  />
+                </label>
+
+                {mode === "photo" && slotCount > 1 && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#6B5E62]">Emplacement :</span>
+                    {Array.from({ length: slotCount }).map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setActiveSlot(idx)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                          activeSlot === idx
+                            ? "bg-[#2D2527] text-[#FFFDF8]"
+                            : "bg-[#F5EFE9] text-[#5E5257]"
+                        }`}
+                      >
+                        Photo {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {mode === "photo" && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {CREATOR_FILTERS.map((flt) => (
+                      <button
+                        key={flt.id}
+                        type="button"
+                        onClick={() => updateDesign((p) => ({ ...p, filterId: flt.id }))}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap border cursor-pointer ${
+                          design.filterId === flt.id
+                            ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                            : "bg-[#FFFDF8] text-[#5E5257] border-[#E8DFD6]"
+                        }`}
+                      >
+                        {flt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Switch Stock vs Boutique */}
+                <div className="flex items-center gap-2 border-b border-[#F3EBE4] pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setMediaSourceTab("boutique")}
+                    className={`text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer ${
+                      mediaSourceTab === "boutique"
+                        ? "bg-[#FDF3C7] text-[#2D2527]"
+                        : "text-[#6B5E62]"
+                    }`}
+                  >
+                    Ma boutique ({boutiqueWithPhotos.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMediaSourceTab("stock")}
+                    className={`text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer ${
+                      mediaSourceTab === "stock"
+                        ? "bg-[#FDF3C7] text-[#2D2527]"
+                        : "text-[#6B5E62]"
+                    }`}
+                  >
+                    Mon stock photos ({stockPhotos.length})
+                  </button>
+                </div>
+
+                {mediaSourceTab === "boutique" ? (
+                  <div className="grid grid-cols-4 gap-2">
+                    {boutiqueWithPhotos.map((art) => {
+                      const src = (art.photo || art.photos?.[0])!;
+                      return (
+                        <button
+                          key={art.id}
+                          type="button"
+                          onClick={() => pickExistingPhoto(src, art.nom, art.prix)}
+                          className="rounded-xl overflow-hidden border border-[#EFE7DF] hover:border-[#2D2527] text-left cursor-pointer transition"
+                        >
+                          <div className="aspect-square bg-[#FAF4EC]">
+                            <img src={src} alt={art.nom} className="w-full h-full object-cover" />
+                          </div>
+                          <div className="p-1 text-[10px] font-semibold truncate">{art.nom}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : stockPhotos.length === 0 ? (
+                  <p className="text-xs text-[#7D6D72] text-center py-4">
+                    Vos photos importées apparaîtront ici automatiquement.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2">
+                    {stockPhotos.map((ph) => (
+                      <button
+                        key={ph.id}
+                        type="button"
+                        onClick={() => pickExistingPhoto(ph.dataUrl, ph.name)}
+                        className="aspect-square rounded-xl overflow-hidden border border-[#EFE7DF] hover:border-[#2D2527] cursor-pointer transition"
+                      >
+                        <img src={ph.dataUrl} alt={ph.name} className="w-full h-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ============== TAB 3 : TEXTE & COULEURS ============== */}
+            {tab === "texte" && (
+              <>
+                {/* 7 Pre-Registered Brand Colors (light Nath Point Brod tones first!) */}
+                <div>
+                  <div className="text-xs font-bold text-[#2D2527] mb-2">
+                    Ambiance &amp; couleurs Nath Point Brod
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {CREATOR_PALETTE_META.map((pal) => {
+                      const on = design.palette === pal.id;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, palette: pal.id }))}
+                          title={pal.name}
+                          className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition cursor-pointer ${
+                            on
+                              ? "border-[#2D2527] scale-110 ring-2 ring-[#2D2527]/20"
+                              : "border-black/15"
+                          }`}
+                          style={{ background: pal.swatch }}
+                        >
+                          {on && <Check size={14} color={pal.dark ? "#FFFDF8" : "#2D2527"} />}
+                        </button>
+                      );
+                    })}
+                    <div className="ml-auto flex items-center gap-1">
+                      {(
+                        [
+                          { id: "editorial", label: "Éditorial" },
+                          { id: "moderne", label: "Moderne" },
+                          { id: "manuscrit", label: "Manuscrit" },
+                        ] as Array<{ id: CreatorFontStyle; label: string }>
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, fontStyle: f.id }))}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            design.fontStyle === f.id
+                              ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                              : "bg-[#FFFDF8] text-[#5E5257] border-[#E8DFD6]"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3 Simple Text Fields */}
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                      Titre principal
+                    </label>
+                    <input
+                      type="text"
+                      value={design.title}
+                      onChange={(e) =>
+                        updateDesign((p) => ({ ...p, title: e.target.value }), false)
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs font-semibold focus:outline-none focus:border-[#2D2527]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                      Étiquette / Prix
+                    </label>
+                    <input
+                      type="text"
+                      value={design.badge}
+                      onChange={(e) =>
+                        updateDesign((p) => ({ ...p, badge: e.target.value }), false)
+                      }
+                      placeholder="Ex : 28 €"
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#2D2527] mb-1">
+                    Sous-titre
+                  </label>
+                  <input
+                    type="text"
+                    value={design.subtitle}
+                    onChange={(e) =>
+                      updateDesign((p) => ({ ...p, subtitle: e.target.value }), false)
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D2527]"
+                  />
+                </div>
+
+                {/* Ready-to-Paste Social Caption */}
+                <div className="pt-2 border-t border-[#F3EBE4]">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-bold text-[#2D2527]">
+                      Légende &amp; hashtags (Instagram / Facebook / TikTok)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleCopyCaption}
+                      className="px-2.5 py-1 rounded-lg bg-[#FDF3C7] text-[#2D2527] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedCaption ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedCaption ? "Copié !" : "Copier"}</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={design.caption}
+                    onChange={(e) =>
+                      updateDesign((p) => ({ ...p, caption: e.target.value }), false)
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E7DDD4] bg-[#FFFDF8] text-xs leading-relaxed focus:outline-none focus:border-[#2D2527]"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* ============== TAB 4 : ANIMATIONS D'ÉCRITURE & ACCESSOIRES ============== */}
+            {tab === "deco" && (
+              <>
+                {/* 1. Text Animation Picker */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="text-xs font-bold text-[#2D2527]">
+                      Animation de l&apos;écriture
+                    </div>
+                    {hasPhotoAnimation && mode === "photo" && (
+                      <button
+                        type="button"
+                        onClick={() => setIsPlayingPhotoAnim((v) => !v)}
+                        className="px-2.5 py-1 rounded-lg bg-[#FDF3C7] text-[#2D2527] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {isPlayingPhotoAnim ? <Pause size={11} /> : <Play size={11} />}
+                        <span>{isPlayingPhotoAnim ? "Pause" : "Voir l'effet"}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CREATOR_TEXT_ANIMS.map((an) => {
+                      const on = design.textAnim === an.id;
+                      return (
+                        <button
+                          key={an.id}
+                          type="button"
+                          onClick={() => {
+                            updateDesign((p) => ({ ...p, textAnim: an.id as CreatorTextAnim }));
+                            if (an.id !== "aucune" && mode === "photo") {
+                              setIsPlayingPhotoAnim(true);
+                            }
+                          }}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            on
+                              ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                              : "bg-[#FFFDF8] text-[#2D2527] border-[#E8DFD6] hover:bg-[#FAF4ED]"
+                          }`}
+                        >
+                          <div className="text-[11px] font-bold leading-tight">{an.label}</div>
+                          <div
+                            className={`text-[10px] mt-0.5 truncate ${
+                              on ? "text-[#E6DDD4]" : "text-[#7A6C70]"
+                            }`}
+                          >
+                            {an.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Accessory Quick Adjustment Bar */}
+                {selectedAccessory && (
+                  <div className="bg-[#FFF9F2] border border-[#EAE0D5] rounded-2xl p-3 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#2D2527]">
+                        {CREATOR_ACCESSORY_CATALOG.find((x) => x.kind === selectedAccessory.kind)
+                          ?.label || "Accessoire"}{" "}
+                        sélectionné
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2D2527] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selectedAccessory.animated}
+                            onChange={(e) => {
+                              updateSelectedAccessory({ animated: e.target.checked });
+                              if (e.target.checked && mode === "photo") setIsPlayingPhotoAnim(true);
+                            }}
+                            className="w-3.5 h-3.5 accent-[#2D2527]"
+                          />
+                          <span>Animé</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={removeSelectedAccessory}
+                          className="w-7 h-7 rounded-lg bg-[#FFEFF4] text-[#9E324B] flex items-center justify-center cursor-pointer"
+                          title="Retirer cet accessoire"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {/* Size & Rotation */}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedAccessory({
+                              scale: Math.max(0.55, +(selectedAccessory.scale - 0.15).toFixed(2)),
+                            })
+                          }
+                          className="w-8 h-8 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] flex items-center justify-center cursor-pointer"
+                          title="Réduire"
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedAccessory({
+                              scale: Math.min(2.1, +(selectedAccessory.scale + 0.15).toFixed(2)),
+                            })
+                          }
+                          className="w-8 h-8 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] flex items-center justify-center cursor-pointer"
+                          title="Agrandir"
+                        >
+                          <Plus size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedAccessory({
+                              rotation: Math.max(-45, selectedAccessory.rotation - 10),
+                            })
+                          }
+                          className="w-8 h-8 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] flex items-center justify-center cursor-pointer ml-1"
+                          title="Pivoter à gauche"
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedAccessory({
+                              rotation: Math.min(45, selectedAccessory.rotation + 10),
+                            })
+                          }
+                          className="w-8 h-8 rounded-lg bg-white border border-[#E5DBD1] text-[#2D2527] flex items-center justify-center cursor-pointer"
+                          title="Pivoter à droite"
+                        >
+                          <RotateCw size={13} />
+                        </button>
+                      </div>
+
+                      {/* 4 Quick Tone Swatches */}
+                      <div className="flex items-center gap-1.5">
+                        {CREATOR_ACCESSORY_TONES.map((tn) => {
+                          const activeTone = selectedAccessory.tone === tn.id;
+                          return (
+                            <button
+                              key={tn.id}
+                              type="button"
+                              onClick={() => updateSelectedAccessory({ tone: tn.id })}
+                              title={tn.label}
+                              className={`w-7 h-7 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
+                                activeTone
+                                  ? "border-[#2D2527] scale-110"
+                                  : "border-black/15"
+                              }`}
+                              style={{ background: tn.primary }}
+                            >
+                              {activeTone && (
+                                <Check
+                                  size={12}
+                                  color={tn.id === "charbon" ? "#FFFDF8" : "#2D2527"}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. Boutique Vector Accessories Grid */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="text-xs font-bold text-[#2D2527]">
+                      Accessoires à poser sur la photo
+                    </div>
+                    {(design.accessories?.length || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateDesign((p) => ({ ...p, accessories: [] }));
+                          setSelectedAccessoryId(null);
+                        }}
+                        className="text-[11px] font-semibold text-[#8A757A] hover:text-[#2D2527] cursor-pointer"
+                      >
+                        Tout retirer ({design.accessories.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {CREATOR_ACCESSORY_CATALOG.map((acc) => (
+                      <button
+                        key={acc.kind}
+                        type="button"
+                        onClick={() => addAccessory(acc.kind)}
+                        className="p-2 rounded-xl border border-[#EFE7DF] bg-[#FFFDF8] hover:border-[#2D2527] hover:bg-[#FFF9F2] flex flex-col items-center gap-1 transition cursor-pointer"
+                      >
+                        <MiniAccessoryPreview kind={acc.kind} tone={acc.defaultTone} />
+                        <span className="text-[10px] font-semibold text-[#2D2527] truncate w-full text-center">
+                          {acc.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* ============== TAB 5 : MUSIQUES TENDANCE 2027 ============== */}
+            {tab === "musique" && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs text-[#5E5257]">
+                    <strong className="text-[#2D2527]">Musiques studio modernes</strong> (son propre
+                    sans grésillement, intégrées dans votre vidéo).
+                  </div>
+                  <label className="min-h-[36px] px-3 rounded-xl bg-[#2D2527] text-[#FFFDF8] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer hover:bg-[#413639]">
+                    <Upload size={13} />
+                    <span>Mon MP3</span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      onChange={handleUploadMusic}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {stockMusic.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    {stockMusic.map((tr) => {
+                      const on = design.customMusicId === tr.id;
+                      const playing = musicPreviewId === `custom:${tr.id}`;
+                      return (
+                        <div
+                          key={tr.id}
+                          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 ${
+                            on ? "border-[#2D2527] bg-[#FFFDF8] ring-1 ring-[#2D2527]/15" : "border-[#EFE7DF]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => updateDesign((p) => ({ ...p, customMusicId: tr.id }))}
+                            className="flex-1 text-left text-xs font-bold truncate cursor-pointer"
+                          >
+                            {tr.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => togglePlayCustomTrack(tr)}
+                            className="w-8 h-8 rounded-lg bg-[#FDF3C7] text-[#2D2527] flex items-center justify-center cursor-pointer"
+                          >
+                            {playing ? <Square size={12} /> : <Play size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteStockMusic(tr.id);
+                              setStockMusic((prev) => prev.filter((x) => x.id !== tr.id));
+                              if (design.customMusicId === tr.id) {
+                                updateDesign((p) => ({ ...p, customMusicId: null }));
+                              }
+                            }}
+                            className="w-8 h-8 rounded-lg bg-[#FFEFF4] text-[#9E324B] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {BUILTIN_MUSIC_STYLES.map((st) => {
+                    const on = !design.customMusicId && design.musicMood === st.id;
+                    const playing = musicPreviewId === `builtin:${st.id}`;
+                    return (
+                      <div
+                        key={st.id}
+                        className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition ${
+                          on
+                            ? "border-[#2D2527] bg-[#FFF9E8]"
+                            : "border-[#EFE7DF] bg-[#FFFDF8] hover:border-[#D9CFC5]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDesign((p) => ({
+                              ...p,
+                              musicMood: st.id,
+                              customMusicId: null,
+                            }))
+                          }
+                          className="flex-1 text-left min-w-0 cursor-pointer"
+                        >
+                          <div className="text-xs font-bold text-[#2D2527] truncate">
+                            {st.label}
+                          </div>
+                          <div className="text-[10px] text-[#7D6F73]">{st.category}</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => togglePlayRealTrack(st.id)}
+                          className="w-8 h-8 rounded-lg bg-[#FFEFF4] text-[#2D2527] hover:bg-[#FDF3C7] flex items-center justify-center shrink-0 cursor-pointer transition"
+                          title="Écouter"
+                        >
+                          {playing ? <Square size={12} /> : <Play size={12} />}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDesign((p) => ({ ...p, musicMood: "aucune", customMusicId: null }))
+                    }
+                    className={`px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer ${
+                      !design.customMusicId && design.musicMood === "aucune"
+                        ? "border-[#2D2527] bg-[#FFF9E8] text-[#2D2527]"
+                        : "border-[#EFE7DF] text-[#6B5E62]"
+                    }`}
+                  >
+                    Sans musique
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Free Finger-Touch Soft Eraser Modal */}
+      {eraserOpen && design.photos[activeSlot] && (
+        <PhotoEraserModal
+          src={design.photos[activeSlot]!}
+          onClose={() => setEraserOpen(false)}
+          onSave={async (newUrl) => {
+            setEraserOpen(false);
+            updateDesign((prev) => {
+              const next = [...prev.photos];
+              next[activeSlot] = newUrl;
+              return { ...prev, photos: next };
+            });
+            try {
+              const saved: StockPhoto = {
+                id: `ret_${Date.now()}`,
+                name: "Retouche atelier",
+                dataUrl: newUrl,
+                createdAt: Date.now(),
+              };
+              await saveStockPhoto(saved);
+              setStockPhotos((prev) => [saved, ...prev]);
+            } catch {
+              // ignore
+            }
+            notify("Retouche appliquée ✓");
+          }}
+        />
+      )}
+    </div>
+  );
+}

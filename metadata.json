@@ -1,0 +1,6 @@
+{
+  "name": "Nath Point Brod",
+  "description": "Nath Point Brod — broderie personnalisée, artisan d'art. Boutique en ligne de pièces uniques à réserver et espace atelier.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
