@@ -215,13 +215,31 @@ function detectPhotoBgScene(msg: string): {
 } | null {
   const n = norm(msg);
   const asksBgChange =
-    /(enleve|retire|supprime|change|remplace|mets|met|ajoute|fond|arriere[\s-]?plan|decor|detour)/.test(n) &&
-    /(fond|arriere[\s-]?plan|decor|nuit|etoil|nouvel an|noel|sapin|bois|studio|blanc|rose|printemps|fleur|neige|hiver|fete|dore|lin|creme|transparent|detour)/.test(n);
+    /(enleve|retire|supprime|change|remplace|mets|met|ajoute|pose|scene|fond|arriere[\s-]?plan|decor|detour)/.test(n) &&
+    /(fond|arriere[\s-]?plan|decor|cuisine|salon|canape|chambre|bebe|nursery|salle de bain|bain|douche|table|cafe|petit[\s-]?dejeuner|terrasse|jardin|exterieur|nuit|etoil|nouvel an|noel|sapin|bois|studio|blanc|rose|printemps|fleur|neige|hiver|fete|dore|lin|creme|transparent|detour)/.test(n);
 
   if (!asksBgChange) return null;
 
   if (/(transparent|sans fond|png transparent|juste detoure|detoure uniquement)/.test(n)) {
     return { action: "remove_background", scene: "transparent" };
+  }
+  if (/(cuisine|plan de travail|torchon|tablier|comptoir)/.test(n)) {
+    return { action: "replace_background", scene: "cuisine" };
+  }
+  if (/(salon|canape|fauteuil|sejour|table basse|coussin)/.test(n)) {
+    return { action: "replace_background", scene: "salon" };
+  }
+  if (/(chambre|bebe|naissance|commode|nursery|berceau|doudou)/.test(n)) {
+    return { action: "replace_background", scene: "chambre_bebe" };
+  }
+  if (/(salle de bain|bain|douche|lavabo|serviette|vasque)/.test(n)) {
+    return { action: "replace_background", scene: "salle_bain" };
+  }
+  if (/(petit[\s-]?dejeuner|cafe|the|matin|table a manger)/.test(n)) {
+    return { action: "replace_background", scene: "table_cafe" };
+  }
+  if (/(terrasse|exterieur|lavande|table de jardin|dehors)/.test(n)) {
+    return { action: "replace_background", scene: "jardin_terrasse" };
   }
   if (/(nuit|etoil|lune|galaxie|ciel nocturne|feerique)/.test(n)) {
     return { action: "replace_background", scene: "nuit_etoilee", sparkles: true };
@@ -279,6 +297,12 @@ export function runFreeLocalStudioAssistant(
       };
     }
     const sceneNames: Record<PhotoBgSceneId, string> = {
+      cuisine: "une cuisine lumineuse en chêne",
+      salon: "un salon cosy avec canapé en lin",
+      chambre_bebe: "une chambre bébé douce",
+      salle_bain: "une salle de bain lumineuse",
+      table_cafe: "une table petit-déjeuner ensoleillée",
+      jardin_terrasse: "une terrasse de jardin en bois",
       studio_blanc: "un fond studio blanc lumineux",
       lin_doux: "un tissu lin crème naturel",
       bois_atelier: "une table en bois d'atelier",

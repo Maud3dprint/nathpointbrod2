@@ -14,8 +14,20 @@ import sceneRosePoudre from "../assets/images/scene_rose_poudre_1798816723967.jp
 import scenePrintemps from "../assets/images/scene_printemps_1798816726882.jpg";
 import sceneHiverNeige from "../assets/images/scene_hiver_neige_1798816727019.jpg";
 import sceneStudioBlanc from "../assets/images/scene_studio_blanc_1798816726491.jpg";
+import sceneCuisine from "../assets/images/scene_cuisine_1798820296704.jpg";
+import sceneSalonCanape from "../assets/images/scene_salon_canape_1798820298508.jpg";
+import sceneChambreBebe from "../assets/images/scene_chambre_bebe_1798820297454.jpg";
+import sceneSalleBain from "../assets/images/scene_salle_bain_1798820297655.jpg";
+import sceneTableCafe from "../assets/images/scene_table_cafe_1798820300205.jpg";
+import sceneJardinTerrasse from "../assets/images/scene_jardin_terrasse_1798820300274.jpg";
 
 export type PhotoBgSceneId =
+  | "cuisine"
+  | "salon"
+  | "chambre_bebe"
+  | "salle_bain"
+  | "table_cafe"
+  | "jardin_terrasse"
   | "nouvel_an"
   | "nuit_etoilee"
   | "noel"
@@ -55,6 +67,48 @@ const SCENE_PHOTO_MAP: Partial<
     }
   >
 > = {
+  cuisine: {
+    url: sceneCuisine,
+    ambientTint: "#FFF3DC",
+    ambientAlpha: 0.05,
+    shadowAlpha: 0.32,
+    surfaceYRatio: 0.87,
+  },
+  salon: {
+    url: sceneSalonCanape,
+    ambientTint: "#FBF1E3",
+    ambientAlpha: 0.05,
+    shadowAlpha: 0.3,
+    surfaceYRatio: 0.87,
+  },
+  chambre_bebe: {
+    url: sceneChambreBebe,
+    ambientTint: "#FFF6EB",
+    ambientAlpha: 0.04,
+    shadowAlpha: 0.28,
+    surfaceYRatio: 0.87,
+  },
+  salle_bain: {
+    url: sceneSalleBain,
+    ambientTint: "#FAF7F2",
+    ambientAlpha: 0.04,
+    shadowAlpha: 0.28,
+    surfaceYRatio: 0.87,
+  },
+  table_cafe: {
+    url: sceneTableCafe,
+    ambientTint: "#FBEBD2",
+    ambientAlpha: 0.06,
+    shadowAlpha: 0.34,
+    surfaceYRatio: 0.87,
+  },
+  jardin_terrasse: {
+    url: sceneJardinTerrasse,
+    ambientTint: "#FFF4D6",
+    ambientAlpha: 0.05,
+    shadowAlpha: 0.32,
+    surfaceYRatio: 0.87,
+  },
   nuit_etoilee: {
     url: sceneNuitEtoilee,
     ambientTint: "#7DA2E8",
@@ -129,32 +183,46 @@ const SCENE_PHOTO_MAP: Partial<
 
 export const PHOTO_BG_SCENES: PhotoBgSceneMeta[] = [
   {
-    id: "nuit_etoilee",
-    label: "Nuit étoilée (photo réelle)",
-    shortLabel: "Nuit étoilée",
-    previewGradient: "linear-gradient(135deg, #090E24 0%, #1B2A59 55%, #6A7BB8 100%)",
-    imageUrl: sceneNuitEtoilee,
+    id: "cuisine",
+    label: "Cuisine lumineuse (plan de travail chêne)",
+    shortLabel: "Cuisine",
+    previewGradient: "linear-gradient(135deg, #FAF3E6 0%, #DFC6A4 100%)",
+    imageUrl: sceneCuisine,
   },
   {
-    id: "nouvel_an",
-    label: "Nouvel An chic & bokeh or",
-    shortLabel: "Nouvel An",
-    previewGradient: "linear-gradient(135deg, #16182B 0%, #3A2C4A 52%, #D4A94E 100%)",
-    imageUrl: sceneNouvelAn,
+    id: "salon",
+    label: "Salon cosy (canapé lin & table basse)",
+    shortLabel: "Salon",
+    previewGradient: "linear-gradient(135deg, #F8EFE4 0%, #D9C4AF 100%)",
+    imageUrl: sceneSalonCanape,
   },
   {
-    id: "noel",
-    label: "Noël chalet & guirlandes",
-    shortLabel: "Noël",
-    previewGradient: "linear-gradient(135deg, #1B3B2F 0%, #2E5A44 55%, #D9A74A 100%)",
-    imageUrl: sceneNoel,
+    id: "chambre_bebe",
+    label: "Chambre bébé douce & commode bois",
+    shortLabel: "Chambre bébé",
+    previewGradient: "linear-gradient(135deg, #FFF7EE 0%, #EEDAC5 100%)",
+    imageUrl: sceneChambreBebe,
   },
   {
-    id: "fete_doree",
-    label: "Soie champagne & lumière or",
-    shortLabel: "Fête dorée",
-    previewGradient: "linear-gradient(135deg, #FFF7E2 0%, #F4D89C 55%, #C9963B 100%)",
-    imageUrl: sceneFeteDoree,
+    id: "salle_bain",
+    label: "Salle de bain lumineuse & pierre douce",
+    shortLabel: "Salle de bain",
+    previewGradient: "linear-gradient(135deg, #F7F5F0 0%, #DDD6CB 100%)",
+    imageUrl: sceneSalleBain,
+  },
+  {
+    id: "table_cafe",
+    label: "Table petit-déjeuner & soleil matin",
+    shortLabel: "Table matin",
+    previewGradient: "linear-gradient(135deg, #FFF2DD 0%, #D9B07F 100%)",
+    imageUrl: sceneTableCafe,
+  },
+  {
+    id: "jardin_terrasse",
+    label: "Terrasse jardin & table bois au soleil",
+    shortLabel: "Terrasse",
+    previewGradient: "linear-gradient(135deg, #F1F6EA 0%, #C8D8B5 100%)",
+    imageUrl: sceneJardinTerrasse,
   },
   {
     id: "studio_blanc",
@@ -183,6 +251,34 @@ export const PHOTO_BG_SCENES: PhotoBgSceneMeta[] = [
     shortLabel: "Rose poudré",
     previewGradient: "linear-gradient(135deg, #FFF5F8 0%, #FAD6E3 100%)",
     imageUrl: sceneRosePoudre,
+  },
+  {
+    id: "nuit_etoilee",
+    label: "Nuit étoilée (photo réelle)",
+    shortLabel: "Nuit étoilée",
+    previewGradient: "linear-gradient(135deg, #090E24 0%, #1B2A59 55%, #6A7BB8 100%)",
+    imageUrl: sceneNuitEtoilee,
+  },
+  {
+    id: "nouvel_an",
+    label: "Nouvel An chic & bokeh or",
+    shortLabel: "Nouvel An",
+    previewGradient: "linear-gradient(135deg, #16182B 0%, #3A2C4A 52%, #D4A94E 100%)",
+    imageUrl: sceneNouvelAn,
+  },
+  {
+    id: "noel",
+    label: "Noël chalet & guirlandes",
+    shortLabel: "Noël",
+    previewGradient: "linear-gradient(135deg, #1B3B2F 0%, #2E5A44 55%, #D9A74A 100%)",
+    imageUrl: sceneNoel,
+  },
+  {
+    id: "fete_doree",
+    label: "Soie champagne & lumière or",
+    shortLabel: "Fête dorée",
+    previewGradient: "linear-gradient(135deg, #FFF7E2 0%, #F4D89C 55%, #C9963B 100%)",
+    imageUrl: sceneFeteDoree,
   },
   {
     id: "printemps",

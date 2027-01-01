@@ -61,6 +61,7 @@ export interface CreatorDesignState {
   showLogo: boolean;
   brandText?: string;
   hideCardBg?: boolean;
+  textColor?: string;
   showStitch: boolean;
   musicMood: MusicMood;
   customMusicId: string | null;
@@ -124,6 +125,20 @@ export const CREATOR_PALETTE_META: Array<{
   { id: "sapin", name: "Sauge atelier", swatch: "#EAF0E4", accent: "#3A3234" },
   { id: "bleu", name: "Bleu brume", swatch: "#E9EEF4", accent: "#3A3234" },
   { id: "bordeaux", name: "Bordeaux", swatch: "#6D071A", accent: "#FFFDF8", dark: true },
+];
+
+export const CREATOR_TEXT_COLORS: Array<{
+  id: string;
+  name: string;
+  swatch: string;
+  dark?: boolean;
+}> = [
+  { id: "auto", name: "Auto", swatch: "linear-gradient(135deg, #2D2527 50%, #FFFDF8 50%)" },
+  { id: "#FFFFFF", name: "Blanc", swatch: "#FFFFFF" },
+  { id: "#2D2527", name: "Noir doux", swatch: "#2D2527", dark: true },
+  { id: "#6D071A", name: "Bordeaux", swatch: "#6D071A", dark: true },
+  { id: "#FDF3C7", name: "Crème or", swatch: "#FDF3C7" },
+  { id: "#F8BBD0", name: "Rose clair", swatch: "#F8BBD0" },
 ];
 
 export const CREATOR_FILTERS: Array<{
@@ -478,6 +493,7 @@ export function createInitialDesign(firstPhoto?: string | null): CreatorDesignSt
     showLogo: true,
     brandText: "Nath Point Brod",
     hideCardBg: false,
+    textColor: "auto",
     showStitch: false,
     musicMood: "lofi",
     customMusicId: null,
@@ -502,6 +518,7 @@ export function createBlankDesign(format: CreatorFormat = "portrait"): CreatorDe
     showLogo: false,
     brandText: "",
     hideCardBg: false,
+    textColor: "auto",
     textOffsetX: 0,
     textOffsetY: 0,
     badgeOffsetX: 0,
@@ -902,8 +919,16 @@ export function drawCreatorDesignToCanvas(
   const dx = design.textOffsetX * W;
   const dy = design.textOffsetY * H + animY;
 
-  const ink = isDarkPal ? "#FFFDF8" : "#2D2527";
-  const mutedInk = isDarkPal ? "rgba(255, 253, 248, 0.8)" : "#6B5F63";
+  const customColor =
+    design.textColor && design.textColor !== "auto" ? design.textColor : null;
+  const isLightCustomColor =
+    customColor === "#FFFFFF" || customColor === "#FDF3C7" || customColor === "#F8BBD0";
+  const ink = customColor || (isDarkPal ? "#FFFDF8" : "#2D2527");
+  const mutedInk = customColor
+    ? customColor
+    : isDarkPal
+    ? "rgba(255, 253, 248, 0.8)"
+    : "#6B5F63";
   const accentLine =
     design.palette === "jaune"
       ? "#E5C11B"
@@ -959,7 +984,8 @@ export function drawCreatorDesignToCanvas(
         ctx.scale(animScale, animScale);
         ctx.translate(-cxCard, -cyCard);
       }
-      if (!design.hideCardBg) {
+      const glassNoBg = Boolean(design.hideCardBg);
+      if (!glassNoBg) {
         ctx.shadowColor = "rgba(38, 28, 32, 0.14)";
         ctx.shadowBlur = 36 * s;
         ctx.shadowOffsetY = 12 * s;
@@ -976,7 +1002,23 @@ export function drawCreatorDesignToCanvas(
         ctx.lineWidth = 1.5 * s;
         ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
         ctx.stroke();
+      } else {
+        // Direct text over photo: crisp shadow for instant legibility
+        ctx.shadowColor =
+          customColor && !isLightCustomColor
+            ? "rgba(255, 253, 248, 0.82)"
+            : "rgba(20, 14, 16, 0.62)";
+        ctx.shadowBlur = 14 * s;
+        ctx.shadowOffsetY = 2 * s;
       }
+
+      const glassInk = glassNoBg ? customColor || "#FFFDF8" : ink;
+      const glassMuted = glassNoBg
+        ? customColor || "rgba(255, 253, 248, 0.92)"
+        : mutedInk;
+      const glassKicker = glassNoBg
+        ? customColor || "#FDF3C7"
+        : customColor || (isDarkPal ? "#F3D617" : "#8A6D74");
 
       const innerPad = 46 * s;
       const textMaxW = cardW - innerPad * 2;
@@ -986,7 +1028,7 @@ export function drawCreatorDesignToCanvas(
 
       if (design.kicker.trim()) {
         ctx.font = `600 ${Math.round(19 * s * tScale)}px ${kickerFont}`;
-        ctx.fillStyle = isDarkPal ? "#F3D617" : "#8A6D74";
+        ctx.fillStyle = glassKicker;
         ctx.fillText(design.kicker.trim().toUpperCase(), tx, ty, textMaxW);
         ty += 48 * s * tScale;
       }
@@ -994,7 +1036,7 @@ export function drawCreatorDesignToCanvas(
       if (tAnim.titleText.trim()) {
         const headSize = Math.round((design.fontStyle === "manuscrit" ? 72 : 54) * s * tScale);
         ctx.font = `600 ${headSize}px ${titleFont}`;
-        ctx.fillStyle = ink;
+        ctx.fillStyle = glassInk;
         const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 2);
         lines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (headSize * 1.12), textMaxW));
         ty += lines.length * (headSize * 1.12) + 12 * s;
@@ -1005,7 +1047,7 @@ export function drawCreatorDesignToCanvas(
         ctx.globalAlpha = textFade * subFade;
         const subSize = Math.round(24 * s * tScale);
         ctx.font = `400 ${subSize}px ${bodyFont}`;
-        ctx.fillStyle = mutedInk;
+        ctx.fillStyle = glassMuted;
         const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
         subLines.forEach((line, i) => ctx.fillText(line, tx, ty + i * (subSize * 1.34), textMaxW));
         ty += subLines.length * (subSize * 1.34) + 18 * s;
@@ -1015,13 +1057,14 @@ export function drawCreatorDesignToCanvas(
       if (design.cta.trim()) {
         ctx.save();
         ctx.globalAlpha = textFade * subFade;
+        ctx.shadowColor = "transparent";
         drawRefinedCta(
           ctx,
           design.cta,
           tx,
           Math.min(ty, cardY + cardH - 72 * s),
           design.align,
-          isDarkPal,
+          isDarkPal || glassNoBg,
           s,
           textMaxW
         );
@@ -1043,13 +1086,15 @@ export function drawCreatorDesignToCanvas(
     drawCoverPhoto(ctx, images[0], 0, 0, W, H, 0, design, 0, animZoom);
 
     if (hasAnyText) {
-      const scrimTop = H * (isStory ? 0.52 : 0.48);
-      const botGrad = ctx.createLinearGradient(0, scrimTop, 0, H);
-      botGrad.addColorStop(0, "rgba(28, 22, 24, 0)");
-      botGrad.addColorStop(0.55, "rgba(28, 22, 24, 0.46)");
-      botGrad.addColorStop(1, "rgba(22, 18, 20, 0.78)");
-      ctx.fillStyle = botGrad;
-      ctx.fillRect(0, scrimTop, W, H - scrimTop);
+      if (!design.hideCardBg) {
+        const scrimTop = H * (isStory ? 0.52 : 0.48);
+        const botGrad = ctx.createLinearGradient(0, scrimTop, 0, H);
+        botGrad.addColorStop(0, "rgba(28, 22, 24, 0)");
+        botGrad.addColorStop(0.55, "rgba(28, 22, 24, 0.46)");
+        botGrad.addColorStop(1, "rgba(22, 18, 20, 0.78)");
+        ctx.fillStyle = botGrad;
+        ctx.fillRect(0, scrimTop, W, H - scrimTop);
+      }
 
       const padX = Math.round(70 * s);
       const textMaxW = W - padX * 2;
@@ -1058,6 +1103,14 @@ export function drawCreatorDesignToCanvas(
 
       ctx.save();
       ctx.globalAlpha = textFade;
+      if (design.hideCardBg) {
+        ctx.shadowColor =
+          customColor && !isLightCustomColor
+            ? "rgba(255, 253, 248, 0.82)"
+            : "rgba(20, 14, 16, 0.62)";
+        ctx.shadowBlur = 14 * s;
+        ctx.shadowOffsetY = 2 * s;
+      }
       if (animScale !== 1) {
         ctx.translate(W / 2, baseY + 80 * s);
         ctx.scale(animScale, animScale);
@@ -1065,15 +1118,17 @@ export function drawCreatorDesignToCanvas(
       }
       ctx.textAlign = design.align;
 
-      const ruleW = 64 * s;
-      const ruleX = design.align === "center" ? anchorX - ruleW / 2 : anchorX;
-      ctx.fillStyle = "#FDF3C7";
-      roundRect(ctx, ruleX, baseY - 26 * s, ruleW, 4 * s, 2 * s);
-      ctx.fill();
+      if (!design.hideCardBg) {
+        const ruleW = 64 * s;
+        const ruleX = design.align === "center" ? anchorX - ruleW / 2 : anchorX;
+        ctx.fillStyle = customColor || "#FDF3C7";
+        roundRect(ctx, ruleX, baseY - 26 * s, ruleW, 4 * s, 2 * s);
+        ctx.fill();
+      }
 
       if (design.kicker.trim()) {
         ctx.font = `600 ${Math.round(20 * s * tScale)}px ${kickerFont}`;
-        ctx.fillStyle = "rgba(255, 253, 248, 0.85)";
+        ctx.fillStyle = customColor || "rgba(255, 253, 248, 0.9)";
         ctx.fillText(design.kicker.trim().toUpperCase(), anchorX, baseY + 12 * s, textMaxW);
         baseY += 54 * s * tScale;
       }
@@ -1081,7 +1136,7 @@ export function drawCreatorDesignToCanvas(
       if (tAnim.titleText.trim()) {
         const headSize = Math.round((design.fontStyle === "manuscrit" ? 82 : 64) * s * tScale);
         ctx.font = `600 ${headSize}px ${titleFont}`;
-        ctx.fillStyle = "#FFFDF8";
+        ctx.fillStyle = customColor || "#FFFDF8";
         const lines = wrapTextLines(ctx, tAnim.titleText, textMaxW, 3);
         lines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (headSize * 1.12), textMaxW));
         baseY += lines.length * (headSize * 1.12) + 14 * s;
@@ -1092,7 +1147,7 @@ export function drawCreatorDesignToCanvas(
         ctx.globalAlpha = textFade * subFade;
         const subSize = Math.round(26 * s * tScale);
         ctx.font = `400 ${subSize}px ${bodyFont}`;
-        ctx.fillStyle = "rgba(255, 253, 248, 0.88)";
+        ctx.fillStyle = customColor || "rgba(255, 253, 248, 0.92)";
         const subLines = wrapTextLines(ctx, tAnim.subtitleText, textMaxW, 2);
         subLines.forEach((line, i) => ctx.fillText(line, anchorX, baseY + i * (subSize * 1.36), textMaxW));
         baseY += subLines.length * (subSize * 1.36) + 22 * s;
@@ -1102,6 +1157,7 @@ export function drawCreatorDesignToCanvas(
       if (design.cta.trim()) {
         ctx.save();
         ctx.globalAlpha = textFade * subFade;
+        ctx.shadowColor = "transparent";
         drawRefinedCta(ctx, design.cta, anchorX, baseY, design.align, true, s, textMaxW);
         ctx.restore();
       }
@@ -1216,19 +1272,36 @@ export function drawCreatorDesignToCanvas(
     }
     const maxW = W - 140 * s;
 
+    const reelNoBg = Boolean(design.hideCardBg);
+    const reelShadowColor =
+      customColor && !isLightCustomColor
+        ? "rgba(255, 253, 248, 0.84)"
+        : "rgba(20, 14, 16, 0.62)";
+
     if (design.kicker.trim()) {
       const kTxt = design.kicker.trim().toUpperCase();
       ctx.font = `600 ${Math.round(19 * s * tScale)}px ${kickerFont}`;
-      const kw = Math.min(maxW, ctx.measureText(kTxt).width + 36 * s);
-      const kh = 42 * s;
-      const kx = design.align === "center" ? anchorX - kw / 2 : anchorX;
-      roundRect(ctx, kx, curY - 30 * s, kw, kh, kh / 2);
-      ctx.fillStyle = "rgba(255, 253, 248, 0.9)";
-      ctx.fill();
-      ctx.fillStyle = "#2D2527";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(kTxt, kx + kw / 2, curY - 9 * s, kw - 16 * s);
+      if (!reelNoBg) {
+        const kw = Math.min(maxW, ctx.measureText(kTxt).width + 36 * s);
+        const kh = 42 * s;
+        const kx = design.align === "center" ? anchorX - kw / 2 : anchorX;
+        roundRect(ctx, kx, curY - 30 * s, kw, kh, kh / 2);
+        ctx.fillStyle = "rgba(255, 253, 248, 0.9)";
+        ctx.fill();
+        ctx.fillStyle = customColor || "#2D2527";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(kTxt, kx + kw / 2, curY - 9 * s, kw - 16 * s);
+      } else {
+        ctx.save();
+        ctx.shadowColor = reelShadowColor;
+        ctx.shadowBlur = 12 * s;
+        ctx.fillStyle = customColor || "#FDF3C7";
+        ctx.textAlign = design.align;
+        ctx.textBaseline = "middle";
+        ctx.fillText(kTxt, anchorX, curY - 9 * s, maxW);
+        ctx.restore();
+      }
       curY += 38 * s;
     }
 
@@ -1238,16 +1311,28 @@ export function drawCreatorDesignToCanvas(
       const lines = wrapTextLines(ctx, tAnim.titleText, maxW - 40 * s, 3);
       const boxH = headSize * 1.32;
       lines.forEach((line, i) => {
-        const lw = Math.min(maxW, ctx.measureText(line).width + 48 * s);
-        const lx = design.align === "center" ? anchorX - lw / 2 : anchorX;
         const ly = curY + i * (boxH + 8 * s);
-        roundRect(ctx, lx, ly, lw, boxH, 22 * s);
-        ctx.fillStyle = i === 0 ? "rgba(255, 253, 248, 0.94)" : pal.bandeau;
-        ctx.fill();
-        ctx.fillStyle = i === 0 ? "#2D2527" : ink;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, lx + lw / 2, ly + boxH / 2 + 1 * s, lw - 24 * s);
+        if (!reelNoBg) {
+          const lw = Math.min(maxW, ctx.measureText(line).width + 48 * s);
+          const lx = design.align === "center" ? anchorX - lw / 2 : anchorX;
+          roundRect(ctx, lx, ly, lw, boxH, 22 * s);
+          ctx.fillStyle = i === 0 ? "rgba(255, 253, 248, 0.94)" : pal.bandeau;
+          ctx.fill();
+          ctx.fillStyle = customColor || (i === 0 ? "#2D2527" : ink);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(line, lx + lw / 2, ly + boxH / 2 + 1 * s, lw - 24 * s);
+        } else {
+          ctx.save();
+          ctx.shadowColor = reelShadowColor;
+          ctx.shadowBlur = 14 * s;
+          ctx.shadowOffsetY = 2 * s;
+          ctx.fillStyle = customColor || "#FFFDF8";
+          ctx.textAlign = design.align;
+          ctx.textBaseline = "middle";
+          ctx.fillText(line, anchorX, ly + boxH / 2 + 1 * s, maxW);
+          ctx.restore();
+        }
       });
       curY += lines.length * (boxH + 8 * s) + 20 * s;
     }
@@ -1256,10 +1341,10 @@ export function drawCreatorDesignToCanvas(
       ctx.save();
       ctx.globalAlpha = textFade * subFade;
       ctx.font = `500 ${Math.round(25 * s * tScale)}px ${bodyFont}`;
-      ctx.fillStyle = "#FFFDF8";
+      ctx.fillStyle = customColor || "#FFFDF8";
       ctx.textAlign = design.align;
       ctx.textBaseline = "alphabetic";
-      ctx.shadowColor = "rgba(0,0,0,0.48)";
+      ctx.shadowColor = reelShadowColor;
       ctx.shadowBlur = 12 * s;
       const subLines = wrapTextLines(ctx, tAnim.subtitleText, maxW, 2);
       subLines.forEach((line, i) => ctx.fillText(line, anchorX, curY + i * 35 * s * tScale, maxW));
@@ -1417,9 +1502,11 @@ export function drawCreatorDesignToCanvas(
     );
 
     const cardX = pad + wBotPhoto + gap;
-    roundRect(ctx, cardX, botY, wCard, botRowH, 26 * s);
-    ctx.fillStyle = pal.bandeau;
-    ctx.fill();
+    if (!design.hideCardBg) {
+      roundRect(ctx, cardX, botY, wCard, botRowH, 26 * s);
+      ctx.fillStyle = pal.bandeau;
+      ctx.fill();
+    }
 
     ctx.save();
     ctx.globalAlpha = textFade;

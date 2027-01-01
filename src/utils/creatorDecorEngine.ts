@@ -42,6 +42,8 @@ export interface CreatorAccessoryItem {
   customText?: string;
   /** Optional second line (for Tampon Fait main) */
   customSubtext?: string;
+  /** When true on texte_libre, draws text directly over the photo without a background pill */
+  noBg?: boolean;
 }
 
 export const ACCESSORY_TEXT_DEFAULTS: Partial<
@@ -279,7 +281,8 @@ export function drawAccessoryVector(
   tSec: number,
   animated: boolean,
   customText?: string,
-  customSubtext?: string
+  customSubtext?: string,
+  noBg?: boolean
 ) {
   const c = getToneColors(tone);
   const pulse = animated ? 1 + Math.sin(tSec * 3.8) * 0.06 : 1;
@@ -293,29 +296,48 @@ export function drawAccessoryVector(
   if (kind === "texte_libre") {
     ctx.scale(pulse, pulse);
     const labelTxt = (customText ?? "Votre phrase ici").trim() || "Texte";
-    ctx.font = `600 ${Math.round(unit * 0.24)}px "Plus Jakarta Sans", sans-serif`;
-    const tw = ctx.measureText(labelTxt).width;
-    const w = Math.max(unit * 1.4, tw + unit * 0.62);
-    const h = unit * 0.62;
-    drawRoundPill(ctx, -w / 2, -h / 2, w, h, h / 2);
-    ctx.fillStyle =
-      tone === "charbon"
-        ? "rgba(45, 37, 39, 0.92)"
-        : tone === "rose"
-        ? "rgba(255, 227, 236, 0.95)"
-        : tone === "or"
-        ? "rgba(253, 243, 199, 0.95)"
-        : "rgba(255, 253, 248, 0.95)";
-    ctx.fill();
-    ctx.shadowColor = "transparent";
-    ctx.strokeStyle = tone === "charbon" ? "rgba(255,253,248,0.22)" : "rgba(45,37,39,0.12)";
-    ctx.lineWidth = Math.max(1.2, unit * 0.024);
-    ctx.stroke();
+    if (noBg) {
+      ctx.font = `700 ${Math.round(unit * 0.28)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.shadowColor =
+        tone === "charbon" ? "rgba(255, 253, 248, 0.88)" : "rgba(20, 14, 16, 0.65)";
+      ctx.shadowBlur = unit * 0.16;
+      ctx.shadowOffsetY = unit * 0.03;
+      ctx.fillStyle =
+        tone === "charbon"
+          ? "#2D2527"
+          : tone === "rose"
+          ? "#FFD6E5"
+          : tone === "or"
+          ? "#FDF3C7"
+          : "#FFFDF8";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(labelTxt, 0, 1);
+    } else {
+      ctx.font = `600 ${Math.round(unit * 0.24)}px "Plus Jakarta Sans", sans-serif`;
+      const tw = ctx.measureText(labelTxt).width;
+      const w = Math.max(unit * 1.4, tw + unit * 0.62);
+      const h = unit * 0.62;
+      drawRoundPill(ctx, -w / 2, -h / 2, w, h, h / 2);
+      ctx.fillStyle =
+        tone === "charbon"
+          ? "rgba(45, 37, 39, 0.92)"
+          : tone === "rose"
+          ? "rgba(255, 227, 236, 0.95)"
+          : tone === "or"
+          ? "rgba(253, 243, 199, 0.95)"
+          : "rgba(255, 253, 248, 0.95)";
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.strokeStyle = tone === "charbon" ? "rgba(255,253,248,0.22)" : "rgba(45,37,39,0.12)";
+      ctx.lineWidth = Math.max(1.2, unit * 0.024);
+      ctx.stroke();
 
-    ctx.fillStyle = c.ink;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(labelTxt, 0, 1);
+      ctx.fillStyle = c.ink;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(labelTxt, 0, 1);
+    }
   } else if (kind === "etincelles") {
     const twinkle1 = animated ? 0.78 + 0.28 * Math.sin(tSec * 4.5) : 1;
     const twinkle2 = animated ? 0.72 + 0.32 * Math.cos(tSec * 4.5 + 1.2) : 1;
@@ -658,7 +680,8 @@ export function drawCreatorAccessories(
       animTimeSec,
       item.animated && animTimeSec > 0,
       item.customText,
-      item.customSubtext
+      item.customSubtext,
+      item.noBg
     );
 
     // Subtle editor selection indicator (NEVER shown during PNG/video export since selectedId is omitted)

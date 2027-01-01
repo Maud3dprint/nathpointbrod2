@@ -35,6 +35,7 @@ import {
   CREATOR_FORMATS,
   CREATOR_PALETTE_META,
   CREATOR_TEMPLATES_2027,
+  CREATOR_TEXT_COLORS,
   CreatorDesignState,
   CreatorFontStyle,
   CreatorFormat,
@@ -2294,22 +2295,24 @@ export default function PublicationCreatorStudio({
                   {/* Direct editor for ENCADRÉ & ALL 4 TEXTS */}
                   {selectedElement === "textblock" && (
                     <div className="space-y-1.5 pt-1.5 border-t border-[#F3EBE4]">
-                      <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="text-[11px] font-bold text-[#2D2527]">
-                          Modifier ou supprimer l&apos;encadré :
+                          Modifier ou supprimer le texte :
                         </span>
                         <div className="flex items-center gap-1">
-                          {design.templateId === "glass" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))
-                              }
-                              className="px-2 py-1 rounded-lg bg-[#F5EFE9] text-[#2D2527] text-[10px] font-bold cursor-pointer hover:bg-[#EAE0D6]"
-                            >
-                              {design.hideCardBg ? "Remettre fond blanc" : "Retirer fond blanc"}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))
+                            }
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition ${
+                              design.hideCardBg
+                                ? "bg-[#2D2527] text-[#FFFDF8]"
+                                : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                            }`}
+                          >
+                            {design.hideCardBg ? "✓ Sans fond (direct)" : "Sans fond (sur photo)"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -2328,6 +2331,33 @@ export default function PublicationCreatorStudio({
                             <span>Tout supprimer</span>
                           </button>
                         </div>
+                      </div>
+
+                      {/* Couleur d'écriture rapide */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-bold text-[#6B5E62]">Couleur :</span>
+                        {CREATOR_TEXT_COLORS.map((col) => {
+                          const activeCol = (design.textColor || "auto") === col.id;
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
+                              title={col.name}
+                              className={`w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
+                                activeCol ? "border-[#6D071A] scale-110" : "border-black/20"
+                              }`}
+                              style={{ background: col.swatch }}
+                            >
+                              {activeCol && (
+                                <Check
+                                  size={11}
+                                  color={col.dark ? "#FFFDF8" : "#2D2527"}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
 
                       {/* Petite phrase (ex: NOUVEAUTÉ · PIÈCE UNIQUE) */}
@@ -2440,18 +2470,35 @@ export default function PublicationCreatorStudio({
                   {/* Direct editor for SELECTED STICKER */}
                   {selectedAccessory && (
                     <div className="space-y-1.5 pt-1 border-t border-[#F3EBE4]">
-                      <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="text-[11px] font-bold text-[#2D2527]">
                           Autocollant (glissez-le sur la photo)
                         </span>
-                        <button
-                          type="button"
-                          onClick={removeSelectedAccessory}
-                          className="px-2 py-1 rounded-lg bg-[#6D071A] text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 size={11} />
-                          <span>Supprimer</span>
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {selectedAccessory.kind === "texte_libre" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSelectedAccessory({ noBg: !selectedAccessory.noBg })
+                              }
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition ${
+                                selectedAccessory.noBg
+                                  ? "bg-[#2D2527] text-[#FFFDF8]"
+                                  : "bg-[#F5EFE9] text-[#2D2527] hover:bg-[#EAE0D6]"
+                              }`}
+                            >
+                              {selectedAccessory.noBg ? "✓ Sans fond" : "Sans fond"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={removeSelectedAccessory}
+                            className="px-2 py-1 rounded-lg bg-[#6D071A] text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 size={11} />
+                            <span>Supprimer</span>
+                          </button>
+                        </div>
                       </div>
                       {ACCESSORY_TEXT_DEFAULTS[selectedAccessory.kind] && (
                         <input
@@ -2684,8 +2731,8 @@ export default function PublicationCreatorStudio({
             })}
           </div>
 
-          {/* Scrollable Tab Body (keeps entire studio on 1 desktop screen!) */}
-          <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-4">
+          {/* Scrollable Tab Body (space-y-4 prevents any vertical Flexbox clipping!) */}
+          <div className="p-4 overflow-y-auto flex-1 space-y-4">
             {/* ============== TAB 1 : STYLE & IA ============== */}
             {tab === "style" && (
               <>
@@ -3021,28 +3068,33 @@ export default function PublicationCreatorStudio({
                       </div>
                     )}
 
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <div className="text-[11px] font-semibold text-[#6B5E62]">
+                      Mises en scène maison &amp; décors photo (touchez pour appliquer) :
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {PHOTO_BG_SCENES.map((sc) => (
                         <button
                           key={sc.id}
                           type="button"
                           disabled={Boolean(bgProgress)}
                           onClick={() => applyFreePhotoBackground(sc.id)}
-                          className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#E8DFD6] bg-white hover:border-[#2D2527] disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                          title={sc.label}
+                          className="min-h-[40px] px-2 py-1.5 rounded-xl border border-[#E8DFD6] bg-white hover:border-[#2D2527] hover:bg-[#FAF6F1] disabled:opacity-50 flex items-center gap-2 text-left cursor-pointer transition"
                         >
                           {sc.imageUrl ? (
                             <img
                               src={sc.imageUrl}
                               alt={sc.shortLabel}
-                              className="w-5 h-5 rounded-md object-cover border border-black/10 shrink-0"
+                              className="w-7 h-7 rounded-lg object-cover border border-black/10 shrink-0"
                             />
                           ) : (
                             <span
-                              className="w-5 h-5 rounded-md border border-black/10 shrink-0"
+                              className="w-7 h-7 rounded-lg border border-black/10 shrink-0"
                               style={{ background: sc.previewGradient }}
                             />
                           )}
-                          <span className="text-[11px] font-bold text-[#2D2527] whitespace-nowrap">
+                          <span className="text-[11px] font-bold text-[#2D2527] leading-tight truncate">
                             {sc.shortLabel}
                           </span>
                         </button>
@@ -3052,21 +3104,24 @@ export default function PublicationCreatorStudio({
                 )}
 
                 {mode === "photo" && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                    {CREATOR_FILTERS.map((flt) => (
-                      <button
-                        key={flt.id}
-                        type="button"
-                        onClick={() => updateDesign((p) => ({ ...p, filterId: flt.id }))}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap border cursor-pointer ${
-                          design.filterId === flt.id
-                            ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
-                            : "bg-[#FFFDF8] text-[#5E5257] border-[#E8DFD6]"
-                        }`}
-                      >
-                        {flt.label}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-[#2D2527]">Filtres photo</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {CREATOR_FILTERS.map((flt) => (
+                        <button
+                          key={flt.id}
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, filterId: flt.id }))}
+                          className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border cursor-pointer transition ${
+                            design.filterId === flt.id
+                              ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                              : "bg-[#FFFDF8] text-[#5E5257] border-[#E8DFD6] hover:border-[#2D2527]"
+                          }`}
+                        >
+                          {flt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -3186,6 +3241,48 @@ export default function PublicationCreatorStudio({
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                {/* Sans fond (texte directement sur la photo) + Couleur du texte */}
+                <div className="rounded-2xl bg-[#FFFDF8] border border-[#EFE3DA] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => updateDesign((p) => ({ ...p, hideCardBg: !p.hideCardBg }))}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      design.hideCardBg
+                        ? "bg-[#2D2527] text-[#FFFDF8] border-[#2D2527]"
+                        : "bg-white text-[#2D2527] border-[#E5DBD1] hover:border-[#2D2527]"
+                    }`}
+                  >
+                    {design.hideCardBg
+                      ? "✓ Texte sans fond (direct sur photo)"
+                      : "Écrire sans fond (direct sur la photo)"}
+                  </button>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-bold text-[#6B5E62]">Couleur texte :</span>
+                    {CREATOR_TEXT_COLORS.map((col) => {
+                      const activeCol = (design.textColor || "auto") === col.id;
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => updateDesign((p) => ({ ...p, textColor: col.id }))}
+                          title={col.name}
+                          className={`w-7 h-7 rounded-full border-2 flex items-center justify-center cursor-pointer transition ${
+                            activeCol
+                              ? "border-[#6D071A] scale-110 ring-2 ring-[#6D071A]/20"
+                              : "border-black/20"
+                          }`}
+                          style={{ background: col.swatch }}
+                        >
+                          {activeCol && (
+                            <Check size={12} color={col.dark ? "#FFFDF8" : "#2D2527"} />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -3525,7 +3622,20 @@ export default function PublicationCreatorStudio({
                           ?.label || "Autocollant"}{" "}
                         sélectionné
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {selectedAccessory.kind === "texte_libre" && (
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2D2527] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedAccessory.noBg)}
+                              onChange={(e) =>
+                                updateSelectedAccessory({ noBg: e.target.checked })
+                              }
+                              className="w-3.5 h-3.5 accent-[#2D2527]"
+                            />
+                            <span>Sans fond (direct sur photo)</span>
+                          </label>
+                        )}
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2D2527] cursor-pointer">
                           <input
                             type="checkbox"

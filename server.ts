@@ -125,6 +125,12 @@ async function callFreeGeminiInteraction(params: {
 }
 
 const ALLOWED_BG_SCENES = new Set([
+  "cuisine",
+  "salon",
+  "chambre_bebe",
+  "salle_bain",
+  "table_cafe",
+  "jardin_terrasse",
   "nouvel_an",
   "nuit_etoilee",
   "noel",
@@ -375,10 +381,10 @@ Regarde attentivement les photos jointes pour adapter tes idées, textes, titres
 Tu disposes de 4 modes dans "creative" :
 
 A) RETOUCHE PHOTO + TEXTE LIBRE SUR PHOTO ("creative.mode": "photo_edit") ET CHANGEMENT RÉEL DU FOND ("photoEdit") :
-- Si Nathalie demande de retirer / enlever le fond ou remplacer le fond de sa photo par un vrai décor (ex: "enlève le fond et remplace par une nuit étoilée", "mets un fond de nouvelle année", "décor de Noël", "fond studio blanc", "fond bois", "fond rose", "retire le fond") :
+- Si Nathalie demande de retirer / enlever le fond ou remplacer le fond de sa photo par un vrai décor (ex: "mets ma création dans une cuisine", "pose sur un canapé de salon", "dans une chambre bébé", "salle de bain", "table du petit-déjeuner", "terrasse jardin", "enlève le fond et remplace par une nuit étoilée", "mets un fond de nouvelle année", "décor de Noël", "fond studio blanc", "retire le fond") :
   Renseigne OBLIGATOIREMENT le champ racine "photoEdit" (et laisse "creative" vide si elle demande juste de changer le fond) :
   * action : "remove_background" (juste retirer le fond) ou "replace_background" (mettre un nouveau décor)
-  * scene : "nuit_etoilee" (nuit étoilée, lune, ciel nocturne), "nouvel_an" (Nouvel An, feux d'artifice, fête), "fete_doree" (doré, champagne, paillettes), "noel" (Noël, sapin, chalet), "studio_blanc", "lin_doux", "bois_atelier", "rose_poudre", "printemps", "hiver_neige", "transparent", ou "custom" (avec customTopColor / customBottomColor en #RRGGBB et sparkles: true si étoilé/festif).
+  * scene : "cuisine" (plan de travail cuisine), "salon" (canapé / salon cosy), "chambre_bebe" (chambre bébé / commode), "salle_bain" (salle de bain / serviettes), "table_cafe" (table petit-déjeuner), "jardin_terrasse" (terrasse / jardin bois), "nuit_etoilee", "nouvel_an", "fete_doree", "noel", "studio_blanc", "lin_doux", "bois_atelier", "rose_poudre", "printemps", "hiver_neige", "transparent", ou "custom" (avec customTopColor / customBottomColor en #RRGGBB et sparkles: true si étoilé/festif).
 - Pour éclaircir, réchauffer, contraster, noir & blanc (saturation: 0), recadrer, tourner, retourner en miroir, flouter légèrement le fond autour de la broderie (softBackground: true), vignette, ajouter un cadre (creme, bordeaux, rose, jaune, pointille, polaroid), le logo (showLogo: true), une étiquette prix/promo (badgeText ex: "28 €", "Pièce unique"), OU écrire un texte directement sur la photo (overlayText, overlaySubtext, overlayPosition: "haut"|"centre"|"bas", overlayStyle: "bandeau"|"pilule"|"manuscrit") : utilise "creative.mode": "photo_edit" !
 
 B) PUBLICATION RÉSEAUX SOCIAUX AUX COULEURS DE LA BOUTIQUE ("creative.mode": "post") :
@@ -562,6 +568,12 @@ const RESPONSE_SCHEMA = {
         scene: {
           type: "string",
           enum: [
+            "cuisine",
+            "salon",
+            "chambre_bebe",
+            "salle_bain",
+            "table_cafe",
+            "jardin_terrasse",
             "nouvel_an",
             "nuit_etoilee",
             "noel",
@@ -1034,6 +1046,12 @@ Si Nathalie demande de retirer le fond, enlever l'arrière-plan, détourer sa ph
 - Renseigne OBLIGATOIREMENT l'objet "photoEdit" avec :
   - action : "remove_background" (si elle veut juste retirer le fond / transparent) ou "replace_background" (si elle veut un nouveau décor derrière son sujet).
   - scene : choisis le décor le plus fidèle parmi :
+    * "cuisine" (cuisine chaleureuse, plan de travail en bois, torchons, tablier)
+    * "salon" (salon lumineux, canapé en lin, table basse, coussin)
+    * "chambre_bebe" (chambre bébé douce, commode bois, doudou, naissance)
+    * "salle_bain" (salle de bain lumineuse, pierre travertin, serviettes, trousse)
+    * "table_cafe" (table petit-déjeuner en bois, soleil du matin, café/thé)
+    * "jardin_terrasse" (terrasse bois, jardin ensoleillé, lavande, extérieur)
     * "nuit_etoilee" (nuit étoilée, lune, ciel étoilé, nuit magique)
     * "nouvel_an" (Nouvel An, réveillon, feux d'artifice, fête de fin d'année, bonne année)
     * "fete_doree" (fête lumineuse, doré, champagne, anniversaire, mariage, paillettes or)
@@ -1071,6 +1089,12 @@ RÈGLES DE STYLE 2027 :
           scene: {
             type: "string",
             enum: [
+              "cuisine",
+              "salon",
+              "chambre_bebe",
+              "salle_bain",
+              "table_cafe",
+              "jardin_terrasse",
               "nouvel_an",
               "nuit_etoilee",
               "noel",
