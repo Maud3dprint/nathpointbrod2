@@ -1,4 +1,5 @@
 import { STUDIO_PALETTES, StudioPaletteKey } from "./studioCanvas";
+import { apiUrl } from "./apiBase";
 
 export type MusicMood =
   | "douce"
@@ -91,7 +92,7 @@ export const BUILTIN_MUSIC_STYLES: Array<{
 ];
 
 export function getBuiltinMusicUrl(mood: BuiltinMusicMood): string {
-  return `/api/music/${encodeURIComponent(mood)}`;
+  return apiUrl(`/api/music/${encodeURIComponent(mood)}`);
 }
 
 const clientAudioCache = new Map<string, ArrayBuffer>();

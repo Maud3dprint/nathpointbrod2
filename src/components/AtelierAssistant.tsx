@@ -23,6 +23,7 @@ import {
   History,
   MessageSquarePlus,
 } from "lucide-react";
+import { apiUrl } from "../utils/apiBase";
 import {
   SavedConversation,
   SavedChatMessage,
@@ -618,7 +619,7 @@ export default function AtelierAssistant({
         }
       }
 
-      const resp = await fetch("/api/assistant", {
+      const resp = await fetch(apiUrl("/api/assistant"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

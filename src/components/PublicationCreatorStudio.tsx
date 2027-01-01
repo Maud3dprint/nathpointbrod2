@@ -88,6 +88,7 @@ import {
   MUSIC_MOOD_LABELS,
   getBuiltinMusicUrl,
 } from "../utils/studioVideoMusic";
+import { apiUrl } from "../utils/apiBase";
 import PhotoEraserModal from "./PhotoEraserModal";
 
 export interface BoutiqueArticleLite {
@@ -1127,7 +1128,7 @@ export default function PublicationCreatorStudio({
         }
       }
 
-      const resp = await fetch("/api/creator-ai", {
+      const resp = await fetch(apiUrl("/api/creator-ai"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

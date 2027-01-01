@@ -515,9 +515,32 @@ function sanitizeCreative(raw: unknown): CreativeSpec | null {
   return clean;
 }
 
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://nathpointbrod.fr",
+  "https://www.nathpointbrod.fr",
+  "https://maud3dprint.github.io",
+  "https://nath-point-brod.ai.studio",
+]);
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "16mb" }));
+
+  // Allow cross-origin API calls strictly from the official Nath Point Brod storefront/GitHub Pages domains
+  app.use("/api", (req: Request, res: Response, next) => {
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+    if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.post("/api/assistant", async (req: Request, res: Response) => {
     try {
